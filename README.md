@@ -53,6 +53,11 @@ user:
   username: admin # 用户名，默认 admin
   password: admin@123 # 密码, 默认 admin@123
   appkey: FZHrX67Q7TWRwOCIHbrtYHYt # otel 对接密钥，默认 FZHrX67Q7TWRwOCIHbrtYHYt
+
+database:
+  path: ./data/otel.db # SQLite 数据库文件（WAL 模式），默认 ./data/otel.db
+
+static_dir: ./vue/dist # 前端静态文件目录，存在时由服务端托管，默认 ./vue/dist
 ```
 
 - 登录

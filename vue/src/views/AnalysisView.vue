@@ -1,47 +1,48 @@
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
-import { AutoComplete, Button, Select, Switch } from "antdv-next";
-import { Clock3, Radio, RotateCcw, Server } from "@lucide/vue";
+import { computed, onMounted, onScopeDispose, shallowRef, watch } from "vue";
+import {
+  AutoComplete,
+  Button,
+  DatePicker,
+  DateRangePicker,
+  Modal,
+  Popconfirm,
+  Segmented,
+  Select,
+  Switch,
+  message,
+} from "antdv-next";
+import { Clock3, Radio, RotateCcw, Server, Trash2 } from "@lucide/vue";
+import type { Dayjs } from "dayjs";
 import AttributeFilters from "@/components/AttributeFilters.vue";
 import TelemetryOverview from "@/components/TelemetryOverview.vue";
 import TelemetryTable from "@/components/TelemetryTable.vue";
 import TraceDetails from "@/components/TraceDetails.vue";
 import TracePerformance from "@/components/TracePerformance.vue";
-import { services, type ServiceName, type TelemetryRecord } from "@/telemetry/sample";
-import { useTelemetry } from "@/telemetry/useTelemetry";
+import { useTelemetryStore, type TelemetryRecord } from "@/stores/telemetry";
 
-const {
-  service,
-  minutes,
-  start,
-  end,
-  live,
-  filters,
-  ascending,
-  available,
-  records,
-  matched,
-  summary,
-  hasFilters,
-  clearFilters,
-  setService,
-  setRange,
-} = useTelemetry();
+const store = useTelemetryStore();
+
+onMounted(() => store.initialize());
+
 const selection = shallowRef<{ record: TelemetryRecord; root: TelemetryRecord }>();
 const detailOpen = shallowRef(false);
 const activeTraceId = shallowRef<string>();
 const performanceTraces = computed(() => {
-  const visible = new Set(records.value.map((record) => record.traceId));
-  return available.value
+  const visible = new Set(store.records.map((record) => record.traceId));
+  return store.records
     .filter((record) => record.type === "span" && !record.parentId && visible.has(record.traceId))
     .sort((a, b) => b.timestamp - a.timestamp);
 });
 const serviceModel = computed({
-  get: () => service.value,
-  set: (value: ServiceName) => setService(value),
+  get: () => store.service,
+  set: (value: string) => store.setService(value),
 });
-const rangeModel = computed({ get: () => minutes.value, set: (value: number) => setRange(value) });
-const serviceOptions = services.map((value) => ({ value, label: value }));
+const rangeModel = computed({
+  get: () => store.minutes,
+  set: (value: number) => store.setRange(value),
+});
+const serviceOptions = computed(() => store.services.map((value) => ({ value, label: value })));
 const rangeOptions = [5, 15, 30, 60, 120].map((value) => ({
   value,
   label: value === 120 ? "过去 2 小时" : `过去 ${value} 分钟`,
@@ -52,23 +53,105 @@ const typeOptions = [
   { value: "event", label: "event" },
 ];
 
-function suggestions(field: "target" | "operation") {
-  const search = (filters[field] ?? "").trim().toLowerCase();
-  return [...new Set(available.value.map((record) => record[field]))]
-    .sort()
-    .filter((value) => value.toLowerCase().includes(search))
-    .map((value) => ({ value, label: value }));
+/** 输入防抖 300ms 后向数据层请求候选项，请求失败时静默保留上一次结果 */
+function useSuggestions(
+  field: "target" | "operation",
+  suggest: (query: string) => Promise<string[]>,
+) {
+  const options = shallowRef<{ value: string; label: string }[]>([]);
+  let timer: number | undefined;
+  let sequence = 0;
+  watch(
+    [() => store.filters[field], () => store.service],
+    () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(async () => {
+        const request = ++sequence;
+        try {
+          const values = await suggest(store.filters[field]?.trim() ?? "");
+          if (request === sequence)
+            options.value = values.map((value) => ({ value, label: value }));
+        } catch {
+          // 候选项接口失败时静默处理
+        }
+      }, 300);
+    },
+    { immediate: true },
+  );
+  onScopeDispose(() => window.clearTimeout(timer));
+  return options;
 }
-const targets = computed(() => suggestions("target"));
-const operations = computed(() => suggestions("operation"));
-const filterKey = computed(() => (hasFilters.value ? JSON.stringify(filters) : ""));
+const targets = useSuggestions("target", (query) => store.searchTargets(query));
+const operations = useSuggestions("operation", (query) => store.searchOperations(query));
+const filterKey = computed(() => (store.hasFilters ? JSON.stringify(store.filters) : ""));
 
 function showRecord(record: TelemetryRecord) {
+  // 从树形结果中取根节点，保证图表拿到带 children 的完整调用树
   const root =
-    available.value.find((entry) => entry.traceId === record.traceId && !entry.parentId) ?? record;
+    store.records.find((entry) => entry.traceId === record.traceId && !entry.parentId) ?? record;
   selection.value = { record, root };
   if (root.type === "span") activeTraceId.value = root.traceId;
   detailOpen.value = true;
+}
+
+const deleteOpen = shallowRef(false);
+const deleteService = shallowRef(""); // 空字符串表示所有服务
+const deleteMode = shallowRef("range");
+const deleteRange = shallowRef<[Dayjs | null, Dayjs | null] | null>(null);
+const deleteBefore = shallowRef<Dayjs | null>(null);
+const deleting = shallowRef(false);
+const deleteServiceOptions = computed(() => [
+  { value: "", label: "所有服务" },
+  ...store.services.map((value) => ({ value, label: value })),
+]);
+const deleteModes = [
+  { value: "range", label: "按时间段" },
+  { value: "before", label: "按时间点以前" },
+];
+
+function openDelete() {
+  deleteService.value = store.service;
+  deleteMode.value = "range";
+  deleteRange.value = null;
+  deleteBefore.value = null;
+  deleteOpen.value = true;
+}
+
+function setDeleteRange(value: Dayjs[] | null) {
+  deleteRange.value = value?.length ? [value[0] ?? null, value[1] ?? null] : null;
+}
+
+function setDeleteBefore(value: Dayjs | Dayjs[] | null) {
+  deleteBefore.value = Array.isArray(value) ? (value[0] ?? null) : value;
+}
+
+async function confirmDelete() {
+  const service = deleteService.value || null;
+  let payload: Parameters<typeof store.removeData>[0];
+  if (deleteMode.value === "before") {
+    if (!deleteBefore.value) {
+      message.warning("请选择时间点");
+      return;
+    }
+    payload = { service, mode: "before", before: deleteBefore.value.valueOf() };
+  } else {
+    const [start, end] = deleteRange.value ?? [];
+    if (!start || !end) {
+      message.warning("请选择完整的时间段");
+      return;
+    }
+    payload = { service, mode: "range", start: start.valueOf(), end: end.valueOf() };
+  }
+  deleting.value = true;
+  try {
+    const deleted = await store.removeData(payload);
+    message.success(`已删除 ${deleted} 条数据`);
+    deleteOpen.value = false;
+  } catch {
+    message.error("删除失败");
+  } finally {
+    deleting.value = false;
+  }
 }
 </script>
 
@@ -90,10 +173,18 @@ function showRecord(record: TelemetryRecord) {
             variant="borderless"
           />
         </label>
-        <div class="live-control" :class="{ running: live }">
+        <div class="live-control" :class="{ running: store.live }">
           <Radio :size="16" /><label for="live-switch">自动刷新</label
-          ><Switch id="live-switch" v-model:checked="live" size="small" aria-label="自动刷新" />
+          ><Switch
+            id="live-switch"
+            v-model:checked="store.live"
+            size="small"
+            aria-label="自动刷新"
+          />
         </div>
+        <Button class="delete-trigger" danger @click="openDelete">
+          <template #icon><Trash2 :size="14" /></template>删除数据
+        </Button>
       </div>
     </section>
     <section class="surface filters" aria-label="记录筛选">
@@ -110,7 +201,7 @@ function showRecord(record: TelemetryRecord) {
         <label for="target">模块</label>
         <AutoComplete
           id="target"
-          v-model:value="filters.target"
+          v-model:value="store.filters.target"
           :options="targets"
           :show-search="{ filterOption: false }"
           placeholder="模糊匹配 target"
@@ -121,7 +212,7 @@ function showRecord(record: TelemetryRecord) {
         <label for="operation">操作名</label>
         <AutoComplete
           id="operation"
-          v-model:value="filters.operation"
+          v-model:value="store.filters.operation"
           :options="operations"
           :show-search="{ filterOption: false }"
           placeholder="模糊匹配 operation_name"
@@ -130,27 +221,32 @@ function showRecord(record: TelemetryRecord) {
       </div>
       <div class="filter-field">
         <label for="type">类型</label>
-        <Select id="type" v-model:value="filters.type" :options="typeOptions" :virtual="false" />
+        <Select
+          id="type"
+          v-model:value="store.filters.type"
+          :options="typeOptions"
+          :virtual="false"
+        />
       </div>
-      <Button class="reset" :disabled="!hasFilters" @click="clearFilters">
+      <Button class="reset" :disabled="!store.hasFilters" @click="store.clearFilters">
         <template #icon><RotateCcw :size="14" /></template>重置筛选
       </Button>
     </section>
     <div class="workspace-grid">
-      <AttributeFilters :key="service" v-model="filters.attributes" :records="available" />
+      <AttributeFilters :key="store.service" />
       <div class="content">
-        <TelemetryOverview :start="start" :end="end" :summary="summary" />
+        <TelemetryOverview :start="store.start" :end="store.end" :summary="store.summary" />
         <TracePerformance
           :traces="performanceTraces"
           :active-id="activeTraceId"
           @select="activeTraceId = $event"
         />
         <TelemetryTable
-          :records="records"
-          :matched="matched"
-          :ascending="ascending"
+          :records="store.records"
+          :matched="store.matched"
+          :ascending="store.ascending"
           :filter-key="filterKey"
-          @sort="ascending = !ascending"
+          @sort="store.ascending = !store.ascending"
           @select="showRecord"
         />
       </div>
@@ -162,6 +258,56 @@ function showRecord(record: TelemetryRecord) {
       :record="selection.record"
       :root="selection.root"
     />
+    <Modal v-model:open="deleteOpen" title="删除数据" :footer="null">
+      <div class="delete-form">
+        <div class="delete-field">
+          <label for="delete-service"><Server :size="14" />服务</label>
+          <Select
+            id="delete-service"
+            v-model:value="deleteService"
+            :options="deleteServiceOptions"
+            :virtual="false"
+            :allow-clear="false"
+          />
+        </div>
+        <div class="delete-field">
+          <label for="delete-mode">时间条件</label>
+          <Segmented id="delete-mode" v-model:value="deleteMode" :options="deleteModes" block />
+        </div>
+        <div v-if="deleteMode === 'range'" class="delete-field">
+          <label for="delete-range">时间段</label>
+          <DateRangePicker
+            id="delete-range"
+            :value="deleteRange"
+            show-time
+            format="YYYY-MM-DD HH:mm:ss"
+            @update:value="setDeleteRange"
+          />
+        </div>
+        <div v-else class="delete-field">
+          <label for="delete-before">时间点以前</label>
+          <DatePicker
+            id="delete-before"
+            :value="deleteBefore"
+            show-time
+            format="YYYY-MM-DD HH:mm:ss"
+            @update:value="setDeleteBefore"
+          />
+        </div>
+      </div>
+      <div class="delete-actions">
+        <Button @click="deleteOpen = false">取消</Button>
+        <Popconfirm
+          title="删除后不可恢复，确认删除？"
+          ok-text="删除"
+          cancel-text="取消"
+          :ok-button-props="{ danger: true }"
+          @confirm="confirmDelete"
+        >
+          <Button danger :loading="deleting">确认删除</Button>
+        </Popconfirm>
+      </div>
+    </Modal>
   </main>
 </template>
 
@@ -261,6 +407,32 @@ p {
   align-content: start;
   min-width: 0;
   gap: 14px;
+}
+.delete-trigger {
+  min-height: 34px;
+}
+.delete-form {
+  display: grid;
+  gap: 13px;
+  padding: 4px 0;
+}
+.delete-field {
+  display: grid;
+  gap: 6px;
+}
+.delete-field label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #526b84;
+}
+.delete-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 20px;
 }
 @media (max-width: 940px) {
   .workspace {

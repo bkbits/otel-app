@@ -2,7 +2,8 @@
 import { computed, shallowRef } from "vue";
 import { Drawer, Segmented } from "antdv-next";
 import { Route } from "@lucide/vue";
-import { flattenRecords, formatTime, type TelemetryRecord } from "@/telemetry/sample";
+import { flattenRecords, formatTime } from "@/telemetry/format";
+import type { TelemetryRecord } from "@/stores/telemetry";
 import TraceCharts from "./TraceCharts.vue";
 
 const { record, root } = defineProps<{ record: TelemetryRecord; root: TelemetryRecord }>();

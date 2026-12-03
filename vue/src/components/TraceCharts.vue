@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { FlameChartNode, Waterfall } from "flame-chart-js";
-import type { TelemetryRecord } from "@/telemetry/sample";
+import type { TelemetryRecord } from "@/stores/telemetry";
 import TelemetryFlameChart from "./TelemetryFlameChart.vue";
 import TelemetryWaterfall from "./TelemetryWaterfall.vue";
 import TraceBranch from "./TraceBranch.vue";
@@ -58,13 +58,13 @@ function chartHeight(rows: number) {
 <template>
   <TelemetryWaterfall
     v-if="root.type === 'span' && mode === 'waterfall'"
-    :key="root.id"
+    :key="`waterfall-${root.id}`"
     :waterfall="timeline.waterfall"
     :height="chartHeight(timeline.waterfall.items.length)"
   />
   <TelemetryFlameChart
     v-else-if="root.type === 'span' && mode === 'flame'"
-    :key="root.id"
+    :key="`flame-${root.id}`"
     :nodes="timeline.nodes"
     :height="chartHeight(timeline.levels)"
   />

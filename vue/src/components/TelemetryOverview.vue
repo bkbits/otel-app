@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { AlertTriangle, AudioLines, Clock3, Layers } from "@lucide/vue";
-import { formatTime } from "@/telemetry/sample";
+import { formatTime } from "@/telemetry/format";
 
 const { start, end, summary } = defineProps<{
   start: number;

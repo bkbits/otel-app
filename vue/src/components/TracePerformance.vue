@@ -2,7 +2,8 @@
 import { computed, h, shallowRef } from "vue";
 import { Segmented, Select } from "antdv-next";
 import { ChartNoAxesGantt, Flame } from "@lucide/vue";
-import { formatTime, type TelemetryRecord } from "@/telemetry/sample";
+import { formatTime } from "@/telemetry/format";
+import type { TelemetryRecord } from "@/stores/telemetry";
 import TraceCharts from "./TraceCharts.vue";
 
 const { traces, activeId } = defineProps<{

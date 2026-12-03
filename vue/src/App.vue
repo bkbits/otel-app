@@ -2,24 +2,30 @@
 import { ConfigProvider } from "antdv-next";
 import zhCN from "antdv-next/locale/zh_CN";
 import { Activity, CircleUserRound, LogOut } from "@lucide/vue";
-import { shallowRef, watch } from "vue";
-import { useRoute } from "vue-router";
+import { computed, onMounted, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { useAuthStore } from "@/stores/auth";
 import "antdv-next/dist/reset.css";
 import "./styles.css";
 
 const route = useRoute();
-const user = shallowRef<string | null>(null);
+const router = useRouter();
+const auth = useAuthStore();
+const user = computed(() => auth.username);
+
+onMounted(() => {
+  void auth.ensureSession();
+});
 watch(
   () => route.path,
   () => {
-    user.value = sessionStorage.getItem("otel-demo-user");
+    void auth.ensureSession();
   },
-  { immediate: true },
 );
 
-function logout() {
-  sessionStorage.removeItem("otel-demo-user");
-  user.value = null;
+async function logout() {
+  await auth.logout();
+  await router.push("/login");
 }
 </script>
 
@@ -42,7 +48,7 @@ function logout() {
         </RouterLink>
         <nav aria-label="主导航" class="navigation"><RouterLink to="/">追踪分析</RouterLink></nav>
         <div class="account">
-          <span class="demo"><i />样例数据</span>
+          <span class="demo"><i />实时数据</span>
           <button
             v-if="user"
             class="account-action"

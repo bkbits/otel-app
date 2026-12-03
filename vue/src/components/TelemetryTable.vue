@@ -11,7 +11,8 @@ import {
   ListTree,
   SearchX,
 } from "@lucide/vue";
-import { flattenRecords, formatTime, type TelemetryRecord } from "@/telemetry/sample";
+import { flattenRecords, formatTime } from "@/telemetry/format";
+import type { TelemetryRecord } from "@/stores/telemetry";
 
 const { records, matched, ascending, filterKey } = defineProps<{
   records: readonly TelemetryRecord[];

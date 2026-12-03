@@ -1,0 +1,15 @@
+server:
+  host: 127.0.0.1 # 监听地址，默认 127.0.0.1
+  port: 6799 # 监听端口，默认为6799
+  cert: # 证书，默认为空，不使用tls
+  key: # 证书私钥，默认为空，不使用tls
+
+user:
+  username: admin # 用户名，默认 admin
+  password: admin@123 # 密码, 默认 admin@123
+  appkey: FZHrX67Q7TWRwOCIHbrtYHYt # otel 对接密钥，默认 FZHrX67Q7TWRwOCIHbrtYHYt
+
+database:
+  path: ./data/otel.db # SQLite 数据库文件，默认 ./data/otel.db
+
+static_dir: ./vue/dist # 前端静态文件目录，存在时由服务端托管

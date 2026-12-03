@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TelemetryRecord } from "@/telemetry/sample";
+import type { TelemetryRecord } from "@/stores/telemetry";
 
 const { node, selectedId } = defineProps<{ node: TelemetryRecord; selectedId: string }>();
 </script>

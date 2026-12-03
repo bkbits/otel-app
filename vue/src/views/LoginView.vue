@@ -1,19 +1,31 @@
 <script setup lang="ts">
 import { shallowRef } from "vue";
 import { useRouter } from "vue-router";
-import { Button, Input, InputPassword } from "antdv-next";
-import { Activity, ArrowRight } from "@lucide/vue";
+import { Button, Input, InputPassword, message } from "antdv-next";
+import { Activity } from "@lucide/vue";
+import { apiErrorMessage } from "@/api/http";
+import { useAuthStore } from "@/stores/auth";
 
 const router = useRouter();
+const auth = useAuthStore();
 const username = shallowRef("");
 const password = shallowRef("");
-const error = shallowRef(false);
+const error = shallowRef("");
+const submitting = shallowRef(false);
 
-function login() {
-  error.value = username.value.trim() !== "admin" || password.value !== "admin@123";
-  if (error.value) return;
-  sessionStorage.setItem("otel-demo-user", username.value.trim());
-  void router.push("/");
+async function login() {
+  if (submitting.value) return;
+  submitting.value = true;
+  error.value = "";
+  try {
+    await auth.login({ username: username.value.trim(), password: password.value });
+    await router.push("/");
+  } catch (cause) {
+    error.value = apiErrorMessage(cause, "登录失败，请稍后重试");
+    message.error(error.value);
+  } finally {
+    submitting.value = false;
+  }
 }
 </script>
 
@@ -22,7 +34,7 @@ function login() {
     <section class="surface login-card" aria-labelledby="login-title">
       <div class="login-mark"><Activity :size="24" /></div>
       <h1 id="login-title">登录 OpenTelemetry</h1>
-      <p>样例账号 <code>admin</code>，密码 <code>admin@123</code></p>
+      <p>默认账号 <code>admin</code>，密码 <code>admin@123</code></p>
       <form class="login-form" @submit.prevent="login">
         <label for="login-user">用户名</label>
         <Input id="login-user" v-model:value="username" autocomplete="username" required />
@@ -33,10 +45,9 @@ function login() {
           autocomplete="current-password"
           required
         />
-        <p v-if="error" class="error" role="alert">用户名或密码有误。</p>
-        <Button type="primary" html-type="submit" size="large">登 录</Button>
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <Button type="primary" html-type="submit" size="large" :loading="submitting">登 录</Button>
       </form>
-      <RouterLink to="/" class="back">返回样例工作台 <ArrowRight :size="14" /></RouterLink>
     </section>
   </main>
 </template>
@@ -84,12 +95,5 @@ p {
 }
 .error {
   color: #a73832;
-}
-.back {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--primary);
-  text-decoration: none;
 }
 </style>
