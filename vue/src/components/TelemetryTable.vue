@@ -22,7 +22,16 @@ const { records, matched, ascending, filterKey } = defineProps<{
 }>();
 const emit = defineEmits<{ sort: []; select: [record: TelemetryRecord] }>();
 
-const columns = [
+interface Column {
+  key: string;
+  label: string;
+  /** 初始可见 */
+  initial?: boolean;
+  /** 属性列对应的属性名 */
+  attribute?: string;
+}
+
+const fixedColumns: Column[] = [
   { key: "timestamp", label: "时间戳", initial: true },
   { key: "type", label: "类型", initial: true },
   { key: "target", label: "模块", initial: true },
@@ -31,13 +40,25 @@ const columns = [
   { key: "traceId", label: "Trace ID" },
   { key: "id", label: "记录 ID" },
   { key: "parentId", label: "父 Span ID" },
-  { key: "attributes", label: "属性" },
-] as const;
+];
+
+/** 当前记录中出现过的属性名，每个属性单独成列 */
+const attributeColumns = computed<Column[]>(() => {
+  const names = new Set<string>();
+  for (const record of flattenRecords(records)) {
+    for (const name of Object.keys(record.attributes ?? {})) names.add(name);
+  }
+  return [...names]
+    .sort((a, b) => a.localeCompare(b))
+    .map((name) => ({ key: `attr:${name}`, label: name, attribute: name }));
+});
 const visibleKeys = shallowRef<string[]>(
-  columns.filter((column) => "initial" in column).map((column) => column.key),
+  fixedColumns.filter((column) => column.initial).map((column) => column.key),
 );
 const visibleColumns = computed(() =>
-  columns.filter((column) => visibleKeys.value.includes(column.key)),
+  [...fixedColumns, ...attributeColumns.value].filter((column) =>
+    visibleKeys.value.includes(column.key),
+  ),
 );
 const expanded = shallowRef(new Set<string>());
 const expandable = computed(() =>
@@ -79,18 +100,17 @@ function toggleAll() {
   expanded.value = allExpanded.value ? new Set() : new Set(expandable.value);
 }
 
-function field(record: TelemetryRecord, key: (typeof columns)[number]["key"]) {
-  switch (key) {
+function field(record: TelemetryRecord, column: Column) {
+  if (column.attribute !== undefined) {
+    return record.attributes?.[column.attribute] ?? "—";
+  }
+  switch (column.key) {
     case "timestamp":
       return formatTime(record.timestamp);
     case "duration":
       return record.duration === undefined ? "—" : `${record.duration} ms`;
-    case "attributes":
-      return Object.entries(record.attributes)
-        .map(([name, value]) => `${name}=${value}`)
-        .join(", ");
     default:
-      return record[key] ?? "—";
+      return String((record as unknown as Record<string, unknown>)[column.key] ?? "—");
   }
 }
 </script>
@@ -110,15 +130,27 @@ function field(record: TelemetryRecord, key: (typeof columns)[number]["key"]) {
         <details class="column-menu">
           <summary><Columns3 :size="14" />显示列</summary>
           <div class="column-options" role="group" aria-label="显示列">
-            <label v-for="column in columns" :key="column.key">
+            <label v-for="column in fixedColumns" :key="column.key">
               <input
                 v-model="visibleKeys"
                 type="checkbox"
                 :value="column.key"
-                :disabled="visibleKeys.length === 1 && visibleKeys.includes(column.key)"
+                :disabled="visibleColumns.length === 1 && visibleKeys.includes(column.key)"
               />
               {{ column.label }}
             </label>
+            <template v-if="attributeColumns.length">
+              <span class="column-group">属性</span>
+              <label v-for="column in attributeColumns" :key="column.key">
+                <input
+                  v-model="visibleKeys"
+                  type="checkbox"
+                  :value="column.key"
+                  :disabled="visibleColumns.length === 1 && visibleKeys.includes(column.key)"
+                />
+                <span class="column-attribute-label" :title="column.label">{{ column.label }}</span>
+              </label>
+            </template>
           </div>
         </details>
       </div>
@@ -177,7 +209,10 @@ function field(record: TelemetryRecord, key: (typeof columns)[number]["key"]) {
             <td
               v-for="column in visibleColumns"
               :key="column.key"
-              :class="[`column-${column.key}`, { mono: column.key !== 'type' }]"
+              :class="[
+                column.attribute === undefined ? `column-${column.key}` : 'column-attribute',
+                { mono: column.key !== 'type' },
+              ]"
             >
               <span v-if="column.key === 'type'" class="kind" :class="record.type">{{
                 record.type
@@ -191,8 +226,8 @@ function field(record: TelemetryRecord, key: (typeof columns)[number]["key"]) {
               >
                 {{ record.operation }}
               </button>
-              <span v-else class="value" :title="field(record, column.key)">{{
-                field(record, column.key)
+              <span v-else class="value" :title="field(record, column)">{{
+                field(record, column)
               }}</span>
             </td>
             <td class="details-cell">
@@ -270,11 +305,25 @@ h2 {
   right: 0;
   display: grid;
   min-width: 155px;
+  max-height: 320px;
+  overflow: auto;
   padding: 8px 10px;
   background: white;
   border: 1px solid var(--line);
   border-radius: 8px;
   box-shadow: 0 8px 20px #192b4226;
+}
+.column-group {
+  margin: 5px 0 1px;
+  padding-top: 5px;
+  border-top: 1px solid #e6edf4;
+  color: var(--muted);
+  font-size: 11px;
+}
+.column-attribute-label {
+  max-width: 175px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .column-options label {
   display: flex;
