@@ -33,10 +33,13 @@ const metrics = computed(() => [
     </div>
     <div class="metrics">
       <div v-for="metric in metrics" :key="metric.label" class="metric" :class="metric.tone">
-        <div class="metric-icon"><component :is="metric.icon" :size="17" /></div>
-        <div>
+        <div class="metric-icon"><component :is="metric.icon" :size="14" /></div>
+        <div class="metric-content">
           <div class="metric-label">{{ metric.label }}</div>
-          <div class="metric-value mono">
+          <div
+            class="metric-value mono"
+            :title="`${metric.value}${metric.unit ? ` ${metric.unit}` : ''}`"
+          >
             {{ metric.value }}<small v-if="metric.unit">{{ metric.unit }}</small>
           </div>
         </div>
@@ -47,7 +50,8 @@ const metrics = computed(() => [
 
 <style scoped>
 .overview {
-  padding: 13px 18px;
+  container-type: inline-size;
+  padding: 5px 10px;
 }
 .overview-head {
   display: flex;
@@ -57,7 +61,7 @@ const metrics = computed(() => [
 }
 h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 14px;
 }
 .range {
   font-size: 11px;
@@ -65,18 +69,19 @@ h2 {
   white-space: nowrap;
   background: #f1f5fa;
   border-radius: 5px;
-  padding: 4px 7px;
+  padding: 2px 5px;
 }
 .metrics {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  margin-top: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 4px;
 }
 .metric {
   display: flex;
-  gap: 10px;
+  gap: 6px;
   align-items: center;
-  padding-left: 16px;
+  min-width: 0;
+  padding-inline: 6px;
   border-left: 1px solid #e8eef4;
 }
 .metric:first-child {
@@ -88,8 +93,8 @@ h2 {
   place-items: center;
   background: #eaf2ff;
   color: #2865b7;
-  width: 34px;
-  height: 34px;
+  width: 24px;
+  height: 24px;
   border-radius: 7px;
   flex: none;
 }
@@ -105,16 +110,25 @@ h2 {
   background: #fff0ea;
   color: #aa4e37;
 }
+.metric-content {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
 .metric-label {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 .metric-value {
   color: var(--ink);
-  font-size: 22px;
+  font-size: 15px;
   font-weight: 700;
   line-height: 1.15;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .metric-value small {
   margin-left: 4px;
@@ -122,17 +136,9 @@ h2 {
   color: var(--muted);
   font-weight: 500;
 }
-@media (max-width: 540px) {
-  .overview {
-    padding: 12px;
-  }
-  .metrics {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 12px;
-  }
-  .metric:nth-child(odd) {
-    padding-left: 0;
-    border: 0;
+@container (max-width: 680px) {
+  .metric-icon {
+    display: none;
   }
 }
 </style>

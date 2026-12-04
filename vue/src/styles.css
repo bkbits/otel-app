@@ -11,6 +11,8 @@
   --surface: #fff;
   --primary: #105cc7;
   --teal: #147e81;
+  --topbar-height: 52px;
+  --page-gutter: clamp(12px, 1.2vw, 24px);
   --mono: 'Cascadia Mono', Consolas, monospace;
 }
 

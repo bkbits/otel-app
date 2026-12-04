@@ -177,10 +177,7 @@ async function confirmDelete() {
 <template>
   <main class="workspace">
     <section class="page-heading" aria-labelledby="page-title">
-      <div>
-        <h1 id="page-title">追踪分析</h1>
-        <p>按服务查看 Span、Event 和调用链。</p>
-      </div>
+      <h1 id="page-title">追踪分析</h1>
       <div class="time-controls">
         <label class="time-select" for="range"
           ><Clock3 :size="16" /><span class="sr-only">时间预设</span>
@@ -345,28 +342,30 @@ async function confirmDelete() {
 </template>
 
 <style scoped>
-.workspace {
-  margin: 0 auto;
-  max-width: 1512px;
-  padding: 28px 36px 42px;
+:global(#app:has(.workspace)) {
+  min-width: 800px;
 }
+.workspace {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  height: calc(max(600px, 100dvh) - var(--topbar-height));
+  gap: 8px;
+  padding: 8px var(--page-gutter) 10px;
+  overflow: clip;
+}
+
 .page-heading {
   display: flex;
   justify-content: space-between;
-  align-items: end;
-  gap: 14px;
-  margin-bottom: 19px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
 }
 h1 {
-  font-size: 28px;
+  font-size: 22px;
   letter-spacing: -0.45px;
   margin: 0;
   line-height: 1.2;
-}
-p {
-  color: var(--muted);
-  margin: 7px 0 0;
-  font-size: 13px;
 }
 .time-controls {
   display: flex;
@@ -396,7 +395,7 @@ p {
   min-width: 122px;
 }
 .time-range :deep(.ant-picker) {
-  width: 348px;
+  width: 320px;
   min-height: 34px;
   border-radius: 7px;
 }
@@ -412,13 +411,12 @@ p {
       0.65fr
     ) auto;
   align-items: end;
-  gap: 14px;
-  padding: 13px 15px 15px;
-  margin-bottom: 16px;
+  gap: 10px;
+  padding: 5px 10px 7px;
 }
 .filter-field {
   display: grid;
-  gap: 5px;
+  gap: 2px;
   min-width: 0;
 }
 .filter-field label {
@@ -437,14 +435,15 @@ p {
 }
 .workspace-grid {
   display: grid;
-  grid-template-columns: 233px minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: clamp(184px, 16vw, 248px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px;
 }
 .content {
   display: grid;
-  align-content: start;
+  grid-template-rows: auto clamp(184px, 30dvh, 300px) minmax(0, 1fr);
   min-width: 0;
-  gap: 14px;
+  gap: 8px;
 }
 .delete-trigger {
   min-height: 34px;
@@ -472,37 +471,20 @@ p {
   gap: 9px;
   margin-top: 20px;
 }
-@media (max-width: 940px) {
-  .workspace {
-    padding: 22px 20px 30px;
+@media (width < 870px) {
+  h1 {
+    font-size: 18px;
   }
-  .workspace-grid {
-    grid-template-columns: 201px minmax(0, 1fr);
-    gap: 12px;
+  .time-controls {
+    gap: 5px;
   }
-  .filters {
-    gap: 9px;
+  .time-select,
+  .live-control {
+    padding-inline: 7px;
   }
-}
-@media (max-width: 740px) {
-  .workspace {
-    padding: 20px 13px 30px;
-  }
-  .page-heading {
-    flex-wrap: wrap;
-  }
-  .filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .time-range,
-  .time-range :deep(.ant-picker) {
-    width: 100%;
-  }
-  .workspace-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .content {
-    grid-row: 1;
+  .time-select > svg,
+  .live-control > svg {
+    display: none;
   }
 }
 </style>

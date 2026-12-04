@@ -70,16 +70,15 @@ async function logout() {
 
 <style scoped>
 .topbar {
-  height: 64px;
+  container-type: inline-size;
+  height: var(--topbar-height);
   color: #f4f8ff;
   background: var(--navy);
   border-bottom: 1px solid #243c59;
 }
 .topbar-inner {
-  max-width: 1512px;
   height: 100%;
-  margin: auto;
-  padding: 0 36px;
+  padding: 0 var(--page-gutter);
   display: flex;
   align-items: center;
   gap: 36px;
@@ -151,7 +150,7 @@ async function logout() {
   text-decoration: none;
   padding: 2px 0 2px 17px;
 }
-@media (max-width: 600px) {
+@container (max-width: 600px) {
   .topbar-inner {
     padding: 0 15px;
     gap: 14px;

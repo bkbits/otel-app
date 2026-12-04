@@ -56,7 +56,7 @@ async function login() {
 .login-page {
   display: grid;
   place-items: center;
-  min-height: calc(100svh - 64px);
+  min-height: calc(100svh - var(--topbar-height));
   padding: 28px 16px;
   background: linear-gradient(180deg, #e6eef8, #f2f6fa 72%);
 }

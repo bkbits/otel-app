@@ -21,7 +21,7 @@ const recordCount = computed(() => flattenRecords([root]).length);
   <Drawer
     v-model:open="open"
     title="追踪详情"
-    size="large"
+    size="clamp(740px, 50vw, 1200px)"
     :styles="{ wrapper: { maxWidth: '100vw' } }"
     destroy-on-hidden
   >

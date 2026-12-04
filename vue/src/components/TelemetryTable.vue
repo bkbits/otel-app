@@ -1,14 +1,6 @@
 <script setup lang="ts">
-import {
-  computed,
-  onBeforeUnmount,
-  onMounted,
-  reactive,
-  shallowRef,
-  useTemplateRef,
-  watch,
-} from "vue";
-import { Button, Tooltip } from "antdv-next";
+import { computed, onBeforeUnmount, reactive, shallowRef, useTemplateRef, watch } from "vue";
+import { Button, Popover, Tooltip } from "antdv-next";
 import { ResizeObserver } from "@juggle/resize-observer";
 import {
   ArrowDown,
@@ -51,7 +43,7 @@ interface Column {
 const ROW_HEIGHT = 38;
 /** 可视区上下额外渲染的行数 */
 const OVERSCAN = 6;
-const MAX_VIEWPORT_HEIGHT = 460;
+
 const STORAGE_KEY = "otel.telemetry-table.columns.v1";
 /** 树形展开列：基础左内边距、每层缩进、箭头尺寸、右侧留白 */
 const TREE_BASE_PADDING = 14;
@@ -343,17 +335,31 @@ const rows = computed<Row[]>(() => {
   return list;
 });
 
-const host = useTemplateRef<HTMLElement>("host");
 const viewport = useTemplateRef<HTMLElement>("viewport");
+const tableHead = useTemplateRef<HTMLElement>("table-head");
 const scrollTop = shallowRef(0);
-const viewportHeight = shallowRef(MAX_VIEWPORT_HEIGHT);
-let observer: ResizeObserver | undefined;
+const viewportHeight = shallowRef(0);
 
-/** 父容器尺寸变化时重新测量可视区高度 */
-function measure() {
-  const natural = rows.value.length * ROW_HEIGHT;
-  viewportHeight.value = Math.max(ROW_HEIGHT, Math.min(MAX_VIEWPORT_HEIGHT, natural));
-}
+watch(
+  [viewport, tableHead],
+  ([element, head], _, onCleanup) => {
+    if (!element || !head) {
+      scrollTop.value = 0;
+      viewportHeight.value = 0;
+      return;
+    }
+    const measure = () => {
+      viewportHeight.value = Math.max(0, element.clientHeight - head.offsetHeight);
+      scrollTop.value = element.scrollTop;
+    };
+    const observer = new (window.ResizeObserver ?? ResizeObserver)(measure);
+    observer.observe(element);
+    observer.observe(head);
+    measure();
+    onCleanup(() => observer.disconnect());
+  },
+  { flush: "post" },
+);
 
 const windowRows = computed(() => {
   const start = Math.max(0, Math.floor(scrollTop.value / ROW_HEIGHT) - OVERSCAN);
@@ -369,15 +375,6 @@ function onScroll(event: Event) {
 }
 
 watch(
-  () => rows.value.length,
-  () => {
-    measure();
-    const max = Math.max(0, rows.value.length * ROW_HEIGHT - viewportHeight.value);
-    if (scrollTop.value > max) scrollTop.value = max;
-  },
-);
-
-watch(
   () => filterKey,
   (key) => {
     expanded.value = key ? new Set(expandable.value) : new Set();
@@ -386,15 +383,7 @@ watch(
   },
 );
 
-onMounted(() => {
-  if (!host.value) return;
-  observer = new ResizeObserver(measure);
-  observer.observe(host.value);
-  measure();
-});
-
 onBeforeUnmount(() => {
-  observer?.disconnect();
   window.clearTimeout(persistTimer);
   stopResize();
 });
@@ -415,7 +404,7 @@ function field(record: TelemetryRecord, column: Column) {
 </script>
 
 <template>
-  <section ref="host" class="surface records" aria-labelledby="records-title">
+  <section class="surface records" aria-labelledby="records-title">
     <div class="records-header">
       <div class="records-title">
         <h2 id="records-title">追踪记录</h2>
@@ -426,24 +415,28 @@ function field(record: TelemetryRecord, column: Column) {
           <template #icon><ListTree :size="14" /></template
           >{{ allExpanded ? "全部收起" : "全部展开" }}
         </Button>
-        <details class="column-menu">
-          <summary><Columns3 :size="14" />显示列</summary>
-          <div class="column-options" role="group" aria-label="显示列">
-            <label
-              v-for="column in orderedColumns"
-              :key="column.key"
-              :class="{ 'column-attribute-label': column.attribute !== undefined }"
-            >
-              <input
-                v-model="visibleKeys"
-                type="checkbox"
-                :value="column.key"
-                :disabled="visibleColumns.length === 1 && visibleKeys.includes(column.key)"
-              />
-              <span class="column-label" :title="column.label">{{ column.label }}</span>
-            </label>
-          </div>
-        </details>
+        <Popover trigger="click" placement="bottomRight">
+          <template #content>
+            <div class="column-options" role="group" aria-label="显示列">
+              <label
+                v-for="column in orderedColumns"
+                :key="column.key"
+                :class="{ 'column-attribute-label': column.attribute !== undefined }"
+              >
+                <input
+                  v-model="visibleKeys"
+                  type="checkbox"
+                  :value="column.key"
+                  :disabled="visibleColumns.length === 1 && visibleKeys.includes(column.key)"
+                />
+                <span class="column-label" :title="column.label">{{ column.label }}</span>
+              </label>
+            </div>
+          </template>
+          <Button size="small">
+            <template #icon><Columns3 :size="14" /></template>显示列
+          </Button>
+        </Popover>
       </div>
     </div>
     <div v-if="!rows.length" class="empty-table">
@@ -456,11 +449,15 @@ function field(record: TelemetryRecord, column: Column) {
       tabindex="0"
       role="table"
       aria-label="追踪记录表格"
-      :style="{ height: `${viewportHeight}px` }"
       @scroll.passive="onScroll"
     >
       <div class="table-content" :style="{ minWidth: `${totalWidth}px` }">
-        <div class="table-head" role="row" :style="{ gridTemplateColumns: gridTemplate }">
+        <div
+          ref="table-head"
+          class="table-head"
+          role="row"
+          :style="{ gridTemplateColumns: gridTemplate }"
+        >
           <div class="tree-cell" role="columnheader"><span class="sr-only">展开 Span</span></div>
           <div
             v-for="column in visibleColumns"
@@ -579,7 +576,10 @@ function field(record: TelemetryRecord, column: Column) {
 
 <style scoped>
 .records {
-  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  overflow: clip;
 }
 .records-header,
 .records-title,
@@ -590,8 +590,8 @@ function field(record: TelemetryRecord, column: Column) {
 }
 .records-header {
   justify-content: space-between;
-  padding: 13px 16px;
-  min-height: 58px;
+  padding: 5px 12px;
+  min-height: 36px;
   flex-wrap: wrap;
 }
 h2 {
@@ -605,42 +605,12 @@ h2 {
   padding: 3px 7px;
   font-size: 11px;
 }
-.column-menu {
-  position: relative;
-  font-size: 13px;
-}
-.column-menu summary {
-  display: flex;
-  align-items: center;
-  list-style: none;
-  gap: 6px;
-  min-height: 25px;
-  border: 1px solid #d9d9d9;
-  border-radius: 5px;
-  padding: 1px 8px;
-  cursor: pointer;
-}
-.column-menu summary::-webkit-details-marker {
-  display: none;
-}
-.column-menu summary:hover {
-  color: var(--primary);
-  border-color: var(--primary);
-}
 .column-options {
-  position: absolute;
-  z-index: 6;
-  top: calc(100% + 6px);
-  right: 0;
   display: grid;
   min-width: 165px;
-  max-height: 320px;
+  max-height: min(320px, 40dvh);
   overflow: auto;
-  padding: 8px 10px;
-  background: white;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  box-shadow: 0 8px 20px #192b4226;
+  overscroll-behavior: contain;
 }
 .column-options label {
   display: flex;
@@ -664,6 +634,7 @@ h2 {
 }
 .table-viewport {
   overflow: auto;
+  overscroll-behavior: contain;
   border-top: 1px solid #e5ecf3;
   border-bottom: 1px solid #e5ecf3;
 }
@@ -829,7 +800,7 @@ h2 {
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  padding: 10px 15px;
+  padding: 4px 12px;
   color: var(--muted);
   font-size: 11px;
 }
@@ -839,7 +810,6 @@ h2 {
   gap: 4px;
 }
 .empty-table {
-  min-height: 170px;
   display: grid;
   justify-items: center;
   align-content: center;

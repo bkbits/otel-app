@@ -162,62 +162,64 @@ watch(() => store.attributeKeys, preloadValues, { immediate: true });
         <template #prefix><Search :size="15" class="search-icon" /></template>
       </Input>
     </div>
-    <div v-if="!groups.length" class="empty">没有匹配的属性</div>
-    <div v-for="group in groups" :key="group.key" class="group">
-      <button
-        type="button"
-        class="group-title"
-        :aria-expanded="open.has(group.key) || !!search?.trim()"
-        @click="toggle(group.key)"
-      >
-        <ChevronDown :size="14" :class="{ closed: !open.has(group.key) && !search?.trim() }" />
-        <span class="mono">{{ group.key }}</span>
-        <span v-if="!group.range" class="option-count">{{ groupCount(group) }}</span>
-        <span v-else class="option-count range-hint">范围</span>
-      </button>
-      <div v-if="open.has(group.key) || search?.trim()" class="group-options">
-        <template v-if="group.range">
-          <div class="range-filter">
-            <InputNumber
-              size="small"
-              :value="rangeBound(group.key, 'min')"
-              placeholder="最小值"
-              aria-label="最小值"
-              @update:value="setRangeBound(group.key, 'min', $event)"
-            />
-            <span class="range-separator">~</span>
-            <InputNumber
-              size="small"
-              :value="rangeBound(group.key, 'max')"
-              placeholder="最大值"
-              aria-label="最大值"
-              @update:value="setRangeBound(group.key, 'max', $event)"
-            />
-          </div>
-        </template>
-        <template v-else>
-          <div class="value-search">
-            <Input
-              size="small"
-              :value="store.filters.attributeSearch[group.key] ?? ''"
-              placeholder="模糊匹配取值"
-              aria-label="模糊匹配取值"
-              allow-clear
-              @update:value="setSearchValue(group.key, $event)"
-            />
-          </div>
-          <div v-if="!group.options.length" class="loading">
-            {{ pending.has(group.key) ? "加载中…" : "无可选值" }}
-          </div>
-          <label v-for="value in group.options" :key="value">
-            <input
-              type="checkbox"
-              :checked="store.filters.attributes[group.key]?.includes(value)"
-              @change="setValue(group.key, value, ($event.target as HTMLInputElement).checked)"
-            />
-            <span class="mono">{{ value }}</span>
-          </label>
-        </template>
+    <div class="facet-list" tabindex="0" role="region" aria-label="属性列表">
+      <div v-if="!groups.length" class="empty">没有匹配的属性</div>
+      <div v-for="group in groups" :key="group.key" class="group">
+        <button
+          type="button"
+          class="group-title"
+          :aria-expanded="open.has(group.key) || !!search?.trim()"
+          @click="toggle(group.key)"
+        >
+          <ChevronDown :size="14" :class="{ closed: !open.has(group.key) && !search?.trim() }" />
+          <span class="mono">{{ group.key }}</span>
+          <span v-if="!group.range" class="option-count">{{ groupCount(group) }}</span>
+          <span v-else class="option-count range-hint">范围</span>
+        </button>
+        <div v-if="open.has(group.key) || search?.trim()" class="group-options">
+          <template v-if="group.range">
+            <div class="range-filter">
+              <InputNumber
+                size="small"
+                :value="rangeBound(group.key, 'min')"
+                placeholder="最小值"
+                aria-label="最小值"
+                @update:value="setRangeBound(group.key, 'min', $event)"
+              />
+              <span class="range-separator">~</span>
+              <InputNumber
+                size="small"
+                :value="rangeBound(group.key, 'max')"
+                placeholder="最大值"
+                aria-label="最大值"
+                @update:value="setRangeBound(group.key, 'max', $event)"
+              />
+            </div>
+          </template>
+          <template v-else>
+            <div class="value-search">
+              <Input
+                size="small"
+                :value="store.filters.attributeSearch[group.key] ?? ''"
+                placeholder="模糊匹配取值"
+                aria-label="模糊匹配取值"
+                allow-clear
+                @update:value="setSearchValue(group.key, $event)"
+              />
+            </div>
+            <div v-if="!group.options.length" class="loading">
+              {{ pending.has(group.key) ? "加载中…" : "无可选值" }}
+            </div>
+            <label v-for="value in group.options" :key="value">
+              <input
+                type="checkbox"
+                :checked="store.filters.attributes[group.key]?.includes(value)"
+                @change="setValue(group.key, value, ($event.target as HTMLInputElement).checked)"
+              />
+              <span class="mono">{{ value }}</span>
+            </label>
+          </template>
+        </div>
       </div>
     </div>
   </aside>
@@ -225,14 +227,20 @@ watch(() => store.attributeKeys, preloadValues, { immediate: true });
 
 <style scoped>
 .facets {
-  align-self: start;
-  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  min-height: 0;
+  overflow: clip;
+}
+.facet-list {
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 .facet-heading {
   display: flex;
   align-items: center;
-  min-height: 55px;
-  padding: 0 15px;
+  min-height: 40px;
+  padding: 0 12px;
   gap: 9px;
 }
 .heading-icon,
@@ -255,7 +263,7 @@ h2 {
   font-size: 12px;
 }
 .search-field {
-  padding: 0 14px 15px;
+  padding: 0 10px 8px;
 }
 .group {
   border-top: 1px solid #eaf0f5;
@@ -321,6 +329,14 @@ h2 {
   gap: 7px;
   cursor: pointer;
   font-size: 11.5px;
+}
+.group-options label .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.range-filter > :deep(.ant-input-number) {
+  flex: 1;
+  min-width: 0;
 }
 .group-options input {
   margin: 0;

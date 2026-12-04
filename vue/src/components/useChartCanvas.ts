@@ -1,5 +1,6 @@
+import { ResizeObserver } from "@juggle/resize-observer";
 import { FlameChart, type FlameChartOptions } from "flame-chart-js";
-import { onBeforeUnmount, onMounted, useTemplateRef, watch, type WatchSource } from "vue";
+import { onBeforeUnmount, onMounted, useTemplateRef, watch } from "vue";
 
 type ChartData = Pick<FlameChartOptions, "data" | "waterfall">;
 
@@ -36,56 +37,100 @@ function enableTooltipFlipping(engine: FlameChart["renderEngine"]) {
   };
 }
 
+const MAX_BLOCK_HEIGHT = 25;
+const MIN_BLOCK_HEIGHT = 13;
+const OVERVIEW_HEIGHT = 36;
+const TIME_RULER_HEIGHT = 22;
+
+function getBlockHeight(height: number, rows: number | undefined) {
+  if (!rows) return MAX_BLOCK_HEIGHT;
+  // Every chart row has a 1px gap. Keep dense traces readable with the chart's built-in drag navigation.
+  const rowSpace = height - OVERVIEW_HEIGHT - TIME_RULER_HEIGHT;
+  return Math.max(MIN_BLOCK_HEIGHT, Math.min(MAX_BLOCK_HEIGHT, Math.floor(rowSpace / rows) - 1));
+}
+
+function chartSettings(
+  blockHeight: number,
+  fit: boolean,
+): NonNullable<FlameChartOptions["settings"]> {
+  return {
+    headers: { waterfall: "Span 时间线", flameChart: "Span 层级" },
+    options: { timeUnits: "ms" },
+    styles: {
+      main: {
+        backgroundColor: "#f8fbff",
+        blockHeight,
+        font: `${blockHeight < 18 ? 10 : 12}px Consolas, monospace`,
+        headerColor: "#eaf1fa",
+        headerStrokeColor: "#dce5ee",
+      },
+      timeGrid: { color: "#d8e4f1" },
+      timeframeSelectorPlugin: fit ? { height: OVERVIEW_HEIGHT } : {},
+      waterfallPlugin: { defaultHeight: "flexible" },
+    },
+  };
+}
+
 export function useChartCanvas<T extends ChartData>(
-  data: WatchSource<T>,
+  data: () => T,
   update: (chart: FlameChart, data: T) => void,
-  getInitialData: () => T,
-  height: () => number,
+  fitRows: () => number | undefined,
 ) {
   const host = useTemplateRef<HTMLDivElement>("host");
   const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
   let chart: FlameChart | undefined;
   let observer: ResizeObserver | undefined;
+  let appliedFit = false;
 
-  function resize() {
-    const width = host.value?.clientWidth ?? 0;
-    if (width > 0) chart?.resize(width, height());
+  function syncSize() {
+    const element = host.value;
+    const surface = canvas.value;
+    if (!element || !surface) return;
+    const { clientWidth: width, clientHeight: height } = element;
+    if (!width || !height) return;
+    const rows = fitRows();
+    const fit = rows !== undefined;
+    const blockHeight = getBlockHeight(height, rows);
+
+    if (!chart) {
+      surface.width = width;
+      surface.height = height;
+      chart = new FlameChart({
+        canvas: surface,
+        ...data(),
+        settings: chartSettings(blockHeight, fit),
+      });
+      chart.hotkeys(false);
+      enableTooltipFlipping(chart.renderEngine);
+    } else {
+      const engine = chart.renderEngine;
+      // Apply the size before requesting a frame shared with any queued data or settings update.
+      if (engine.width !== width || engine.height !== height) {
+        engine.resize(width, height);
+        chart.render();
+      }
+      if (engine.blockHeight !== blockHeight || appliedFit !== fit) {
+        chart.setSettings(chartSettings(blockHeight, fit));
+      }
+    }
+    appliedFit = fit;
   }
 
   onMounted(() => {
-    if (!host.value || !canvas.value) return;
-    canvas.value.width = Math.max(1, host.value.clientWidth);
-    canvas.value.height = height();
-    chart = new FlameChart({
-      canvas: canvas.value,
-      ...getInitialData(),
-      settings: {
-        headers: { waterfall: "Span 时间线", flameChart: "Span 层级" },
-        options: { timeUnits: "ms" },
-        styles: {
-          main: {
-            backgroundColor: "#f8fbff",
-            blockHeight: 25,
-            font: "12px Consolas, monospace",
-            headerColor: "#eaf1fa",
-            headerStrokeColor: "#dce5ee",
-          },
-          timeGrid: { color: "#d8e4f1" },
-          waterfallPlugin: { defaultHeight: "flexible" },
-        },
-      },
-    });
-    chart.hotkeys(false);
-    enableTooltipFlipping(chart.renderEngine);
-    observer = new ResizeObserver(resize);
+    if (!host.value) return;
+    observer = new (window.ResizeObserver ?? ResizeObserver)(syncSize);
     observer.observe(host.value);
+    syncSize();
   });
 
-  watch(data, (value) => {
-    if (!chart) return;
-    update(chart, value);
-    resize();
-  });
+  watch(
+    [data, fitRows],
+    ([value]) => {
+      if (chart) update(chart, value);
+      syncSize();
+    },
+    { flush: "post" },
+  );
 
   onBeforeUnmount(() => {
     observer?.disconnect();

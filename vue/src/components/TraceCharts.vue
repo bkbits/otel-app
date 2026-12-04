@@ -6,10 +6,16 @@ import TelemetryFlameChart from "./TelemetryFlameChart.vue";
 import TelemetryWaterfall from "./TelemetryWaterfall.vue";
 import TraceBranch from "./TraceBranch.vue";
 
-const { root, selectedId, mode } = defineProps<{
+const {
+  root,
+  selectedId,
+  mode,
+  fit = false,
+} = defineProps<{
   root: TelemetryRecord;
   selectedId?: string;
   mode: string;
+  fit?: boolean;
 }>();
 const colors = ["#a4c8f5", "#9dd9cb", "#d2bef3", "#efd099"];
 
@@ -60,13 +66,15 @@ function chartHeight(rows: number) {
     v-if="root.type === 'span' && mode === 'waterfall'"
     :key="`waterfall-${root.id}`"
     :waterfall="timeline.waterfall"
-    :height="chartHeight(timeline.waterfall.items.length)"
+    :height="fit ? undefined : chartHeight(timeline.waterfall.items.length)"
+    :fit-rows="fit ? timeline.waterfall.items.length : undefined"
   />
   <TelemetryFlameChart
     v-else-if="root.type === 'span' && mode === 'flame'"
     :key="`flame-${root.id}`"
     :nodes="timeline.nodes"
-    :height="chartHeight(timeline.levels)"
+    :height="fit ? undefined : chartHeight(timeline.levels)"
+    :fit-rows="fit ? timeline.levels : undefined"
   />
   <ul v-else class="trace-graph" aria-label="追踪图">
     <TraceBranch :node="root" :selected-id="selectedId ?? root.id" />
