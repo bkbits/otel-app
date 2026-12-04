@@ -52,8 +52,12 @@ const ROW_HEIGHT = 38;
 /** 可视区上下额外渲染的行数 */
 const OVERSCAN = 6;
 const MAX_VIEWPORT_HEIGHT = 460;
-const TREE_COLUMN_WIDTH = 38;
 const STORAGE_KEY = "otel.telemetry-table.columns.v1";
+/** 树形展开列：基础左内边距、每层缩进、箭头尺寸、右侧留白 */
+const TREE_BASE_PADDING = 14;
+const TREE_INDENT = 12;
+const ARROW_SIZE = 22;
+const TREE_RIGHT_GAP = 10;
 
 const fixedColumns: Column[] = [
   { key: "timestamp", label: "时间戳", initial: true, width: 140, minWidth: 140 },
@@ -141,12 +145,29 @@ function widthOf(column: Column) {
   );
 }
 
+/** 数据中最深的层级，用于给展开箭头留出足够宽度 */
+const maxDepth = computed(() => {
+  let depth = 0;
+  const visit = (nodes: readonly TelemetryRecord[], level: number) => {
+    for (const node of nodes) {
+      depth = Math.max(depth, level);
+      if (node.children?.length) visit(node.children, level + 1);
+    }
+  };
+  visit(records, 0);
+  return depth;
+});
+const treeColumnWidth = computed(
+  () => TREE_BASE_PADDING + maxDepth.value * TREE_INDENT + ARROW_SIZE + TREE_RIGHT_GAP,
+);
+
 const gridTemplate = computed(
   () =>
-    `${TREE_COLUMN_WIDTH}px ${visibleColumns.value.map((column) => `${widthOf(column)}px`).join(" ")}`,
+    `${treeColumnWidth.value}px ${visibleColumns.value.map((column) => `${widthOf(column)}px`).join(" ")}`,
 );
 const totalWidth = computed(
-  () => TREE_COLUMN_WIDTH + visibleColumns.value.reduce((sum, column) => sum + widthOf(column), 0),
+  () =>
+    treeColumnWidth.value + visibleColumns.value.reduce((sum, column) => sum + widthOf(column), 0),
 );
 
 let persistTimer: number | undefined;
@@ -493,7 +514,13 @@ function field(record: TelemetryRecord, column: Column) {
             :style="{ top: `${row.index * ROW_HEIGHT}px`, gridTemplateColumns: gridTemplate }"
             @click="emit('focus', row.record)"
           >
-            <div class="tree-cell" role="cell" :style="{ paddingLeft: `${12 + row.depth * 11}px` }">
+            <div
+              class="tree-cell"
+              role="cell"
+              :style="{
+                paddingLeft: `${TREE_BASE_PADDING + Math.min(row.depth, maxDepth) * TREE_INDENT}px`,
+              }"
+            >
               <button
                 v-if="row.record.children?.length"
                 type="button"
@@ -737,7 +764,7 @@ h2 {
 .tree-cell {
   display: flex;
   align-items: center;
-  width: 38px;
+  min-width: 0;
   padding: 0 1px 0 12px;
 }
 .branch,
