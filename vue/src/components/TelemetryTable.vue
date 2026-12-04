@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from "vue";
-import { Button } from "antdv-next";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from "vue";
+import { Button, Tooltip } from "antdv-next";
+import { ResizeObserver } from "@juggle/resize-observer";
 import {
   ArrowDown,
   ArrowUp,
@@ -14,13 +23,17 @@ import {
 import { flattenRecords, formatTime } from "@/telemetry/format";
 import type { TelemetryRecord } from "@/stores/telemetry";
 
-const { records, matched, ascending, filterKey } = defineProps<{
+const { records, matched, filterKey, activeTraceId } = defineProps<{
   records: readonly TelemetryRecord[];
   matched: ReadonlySet<string>;
-  ascending: boolean;
   filterKey: string;
+  /** 当前追踪性能选中的 trace，用于高亮对应行 */
+  activeTraceId?: string;
 }>();
-const emit = defineEmits<{ sort: []; select: [record: TelemetryRecord] }>();
+const emit = defineEmits<{
+  select: [record: TelemetryRecord];
+  focus: [record: TelemetryRecord];
+}>();
 
 interface Column {
   key: string;
@@ -29,17 +42,28 @@ interface Column {
   initial?: boolean;
   /** 属性列对应的属性名 */
   attribute?: string;
+  /** 默认宽度 */
+  width: number;
+  /** 最小宽度 */
+  minWidth: number;
 }
 
+const ROW_HEIGHT = 38;
+/** 可视区上下额外渲染的行数 */
+const OVERSCAN = 6;
+const MAX_VIEWPORT_HEIGHT = 460;
+const TREE_COLUMN_WIDTH = 38;
+const STORAGE_KEY = "otel.telemetry-table.columns.v1";
+
 const fixedColumns: Column[] = [
-  { key: "timestamp", label: "时间戳", initial: true },
-  { key: "type", label: "类型", initial: true },
-  { key: "target", label: "模块", initial: true },
-  { key: "operation", label: "操作名", initial: true },
-  { key: "duration", label: "耗时", initial: true },
-  { key: "traceId", label: "Trace ID" },
-  { key: "id", label: "记录 ID" },
-  { key: "parentId", label: "父 Span ID" },
+  { key: "timestamp", label: "时间戳", initial: true, width: 140, minWidth: 140 },
+  { key: "type", label: "类型", initial: true, width: 86, minWidth: 70 },
+  { key: "target", label: "模块", initial: true, width: 235, minWidth: 120 },
+  { key: "operation", label: "操作名", initial: true, width: 210, minWidth: 110 },
+  { key: "duration", label: "耗时", initial: true, width: 96, minWidth: 76 },
+  { key: "traceId", label: "Trace ID", width: 190, minWidth: 100 },
+  { key: "id", label: "记录 ID", width: 120, minWidth: 80 },
+  { key: "parentId", label: "父 Span ID", width: 150, minWidth: 100 },
 ];
 
 /** 当前记录中出现过的属性名，每个属性单独成列 */
@@ -50,16 +74,159 @@ const attributeColumns = computed<Column[]>(() => {
   }
   return [...names]
     .sort((a, b) => a.localeCompare(b))
-    .map((name) => ({ key: `attr:${name}`, label: name, attribute: name }));
+    .map((name) => ({
+      key: `attr:${name}`,
+      label: name,
+      attribute: name,
+      width: 170,
+      minWidth: 90,
+    }));
 });
+
+const allColumns = computed(() => [...fixedColumns, ...attributeColumns.value]);
+
+interface StoredColumns {
+  order: string[];
+  widths: Record<string, number>;
+  visible: string[];
+}
+
+function readStoredColumns(): Partial<StoredColumns> {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Partial<StoredColumns>) : {};
+  } catch {
+    return {};
+  }
+}
+
+const stored = readStoredColumns();
+const columnOrder = shallowRef<string[]>(
+  Array.isArray(stored.order) ? stored.order.filter((key) => typeof key === "string") : [],
+);
+const columnWidths = reactive<Record<string, number>>(
+  stored.widths && typeof stored.widths === "object" ? { ...stored.widths } : {},
+);
 const visibleKeys = shallowRef<string[]>(
-  fixedColumns.filter((column) => column.initial).map((column) => column.key),
+  Array.isArray(stored.visible) && stored.visible.length
+    ? stored.visible.filter((key) => typeof key === "string")
+    : fixedColumns.filter((column) => column.initial).map((column) => column.key),
 );
-const visibleColumns = computed(() =>
-  [...fixedColumns, ...attributeColumns.value].filter((column) =>
-    visibleKeys.value.includes(column.key),
-  ),
+
+/** 按缓存顺序排列列，新出现的列追加在末尾 */
+const orderedColumns = computed<Column[]>(() => {
+  const byKey = new Map(allColumns.value.map((column) => [column.key, column]));
+  const ordered: Column[] = [];
+  for (const key of columnOrder.value) {
+    const column = byKey.get(key);
+    if (column && !ordered.includes(column)) ordered.push(column);
+  }
+  for (const column of allColumns.value) {
+    if (!ordered.includes(column)) ordered.push(column);
+  }
+  return ordered;
+});
+const visibleColumns = computed<Column[]>(() => {
+  const visible = orderedColumns.value.filter((column) => visibleKeys.value.includes(column.key));
+  return visible.length ? visible : orderedColumns.value.slice(0, 1);
+});
+
+function widthOf(column: Column) {
+  const storedWidth = columnWidths[column.key];
+  return Math.max(
+    column.minWidth,
+    typeof storedWidth === "number" && Number.isFinite(storedWidth) ? storedWidth : column.width,
+  );
+}
+
+const gridTemplate = computed(
+  () =>
+    `${TREE_COLUMN_WIDTH}px ${visibleColumns.value.map((column) => `${widthOf(column)}px`).join(" ")}`,
 );
+const totalWidth = computed(
+  () => TREE_COLUMN_WIDTH + visibleColumns.value.reduce((sum, column) => sum + widthOf(column), 0),
+);
+
+let persistTimer: number | undefined;
+
+function persistColumns() {
+  window.clearTimeout(persistTimer);
+  // 拖拽列宽会连续触发，合并写入
+  persistTimer = window.setTimeout(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          order: columnOrder.value,
+          visible: visibleKeys.value,
+          widths: { ...columnWidths },
+        }),
+      );
+    } catch {
+      // 存储不可用时退化为会话内配置
+    }
+  }, 120);
+}
+watch([columnOrder, visibleKeys, columnWidths], persistColumns, { deep: true });
+
+/* 列宽拖拽 */
+let resizing: { key: string; startX: number; startWidth: number; minWidth: number } | undefined;
+
+function startResize(event: PointerEvent, column: Column) {
+  event.preventDefault();
+  event.stopPropagation();
+  resizing = {
+    key: column.key,
+    startX: event.clientX,
+    startWidth: widthOf(column),
+    minWidth: column.minWidth,
+  };
+  window.addEventListener("pointermove", onResize);
+  window.addEventListener("pointerup", stopResize);
+}
+
+function onResize(event: PointerEvent) {
+  if (!resizing) return;
+  columnWidths[resizing.key] = Math.max(
+    resizing.minWidth,
+    Math.round(resizing.startWidth + event.clientX - resizing.startX),
+  );
+}
+
+function stopResize() {
+  resizing = undefined;
+  window.removeEventListener("pointermove", onResize);
+  window.removeEventListener("pointerup", stopResize);
+}
+
+/* 列顺序拖拽 */
+const draggingKey = shallowRef<string>();
+
+function startDrag(event: DragEvent, column: Column) {
+  draggingKey.value = column.key;
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", column.key);
+  }
+}
+
+function dropColumn(event: DragEvent, column: Column) {
+  event.preventDefault();
+  const source = draggingKey.value ?? event.dataTransfer?.getData("text/plain");
+  draggingKey.value = undefined;
+  if (!source || source === column.key) return;
+  const order = orderedColumns.value.map((entry) => entry.key);
+  const from = order.indexOf(source);
+  const to = order.indexOf(column.key);
+  if (from < 0 || to < 0) return;
+  order.splice(from, 1);
+  order.splice(to, 0, source);
+  columnOrder.value = order;
+}
+
+/* 展开状态 */
 const expanded = shallowRef(new Set<string>());
 const expandable = computed(() =>
   flattenRecords(records)
@@ -69,25 +236,6 @@ const expandable = computed(() =>
 const allExpanded = computed(
   () => expandable.value.length > 0 && expandable.value.every((id) => expanded.value.has(id)),
 );
-
-watch(
-  () => filterKey,
-  (key) => {
-    expanded.value = key ? new Set(expandable.value) : new Set();
-  },
-);
-
-const visibleRows = computed(() => {
-  const rows: { record: TelemetryRecord; depth: number }[] = [];
-  function visit(nodes: readonly TelemetryRecord[], depth: number) {
-    for (const record of nodes) {
-      rows.push({ record, depth });
-      if (record.children && expanded.value.has(record.id)) visit(record.children, depth + 1);
-    }
-  }
-  visit(records, 0);
-  return rows;
-});
 
 function toggleRow(id: string) {
   const next = new Set(expanded.value);
@@ -99,6 +247,136 @@ function toggleRow(id: string) {
 function toggleAll() {
   expanded.value = allExpanded.value ? new Set() : new Set(expandable.value);
 }
+
+/* 排序：仅在同层内重排，保持调用树结构 */
+type SortDirection = "asc" | "desc";
+const sortKey = shallowRef("timestamp");
+const sortDirection = shallowRef<SortDirection>("desc");
+
+function sortValue(record: TelemetryRecord, key: string): string | number | undefined {
+  if (key.startsWith("attr:")) return record.attributes?.[key.slice(5)] ?? "";
+  switch (key) {
+    case "timestamp":
+      return record.timestamp;
+    case "duration":
+      return record.duration;
+    default:
+      return String((record as unknown as Record<string, unknown>)[key] ?? "");
+  }
+}
+
+function compareValues(a: string | number, b: string | number, numeric: boolean) {
+  if (numeric) return Number(a) - Number(b);
+  return String(a).localeCompare(String(b), "zh-CN", { numeric: true });
+}
+
+const sortedRecords = computed(() => {
+  const key = sortKey.value;
+  const direction = sortDirection.value === "asc" ? 1 : -1;
+  const numeric = key === "timestamp" || key === "duration";
+  const sortLevel = (nodes: readonly TelemetryRecord[]): TelemetryRecord[] =>
+    [...nodes]
+      .sort((a, b) => {
+        const left = sortValue(a, key);
+        const right = sortValue(b, key);
+        const leftEmpty = left === undefined || left === "";
+        const rightEmpty = right === undefined || right === "";
+        // 空值无论升降序都排在最后
+        if (leftEmpty || rightEmpty) return leftEmpty === rightEmpty ? 0 : leftEmpty ? 1 : -1;
+        return compareValues(left, right, numeric) * direction;
+      })
+      .map((node) =>
+        node.children?.length ? { ...node, children: sortLevel(node.children) } : node,
+      );
+  return sortLevel(records);
+});
+
+const sortLabel = computed(
+  () => allColumns.value.find((column) => column.key === sortKey.value)?.label ?? sortKey.value,
+);
+
+function toggleSort(column: Column) {
+  if (sortKey.value === column.key) {
+    sortDirection.value = sortDirection.value === "asc" ? "desc" : "asc";
+  } else {
+    sortKey.value = column.key;
+    sortDirection.value = "asc";
+  }
+}
+
+/* 行摊平 + 虚拟滚动 */
+interface Row {
+  record: TelemetryRecord;
+  depth: number;
+}
+
+const rows = computed<Row[]>(() => {
+  const list: Row[] = [];
+  const visit = (nodes: readonly TelemetryRecord[], depth: number) => {
+    for (const record of nodes) {
+      list.push({ record, depth });
+      if (record.children && expanded.value.has(record.id)) visit(record.children, depth + 1);
+    }
+  };
+  visit(sortedRecords.value, 0);
+  return list;
+});
+
+const host = useTemplateRef<HTMLElement>("host");
+const viewport = useTemplateRef<HTMLElement>("viewport");
+const scrollTop = shallowRef(0);
+const viewportHeight = shallowRef(MAX_VIEWPORT_HEIGHT);
+let observer: ResizeObserver | undefined;
+
+/** 父容器尺寸变化时重新测量可视区高度 */
+function measure() {
+  const natural = rows.value.length * ROW_HEIGHT;
+  viewportHeight.value = Math.max(ROW_HEIGHT, Math.min(MAX_VIEWPORT_HEIGHT, natural));
+}
+
+const windowRows = computed(() => {
+  const start = Math.max(0, Math.floor(scrollTop.value / ROW_HEIGHT) - OVERSCAN);
+  const end = Math.min(
+    rows.value.length,
+    Math.ceil((scrollTop.value + viewportHeight.value) / ROW_HEIGHT) + OVERSCAN,
+  );
+  return rows.value.slice(start, end).map((row, index) => ({ ...row, index: start + index }));
+});
+
+function onScroll(event: Event) {
+  scrollTop.value = (event.target as HTMLElement).scrollTop;
+}
+
+watch(
+  () => rows.value.length,
+  () => {
+    measure();
+    const max = Math.max(0, rows.value.length * ROW_HEIGHT - viewportHeight.value);
+    if (scrollTop.value > max) scrollTop.value = max;
+  },
+);
+
+watch(
+  () => filterKey,
+  (key) => {
+    expanded.value = key ? new Set(expandable.value) : new Set();
+    scrollTop.value = 0;
+    if (viewport.value) viewport.value.scrollTop = 0;
+  },
+);
+
+onMounted(() => {
+  if (!host.value) return;
+  observer = new ResizeObserver(measure);
+  observer.observe(host.value);
+  measure();
+});
+
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  window.clearTimeout(persistTimer);
+  stopResize();
+});
 
 function field(record: TelemetryRecord, column: Column) {
   if (column.attribute !== undefined) {
@@ -116,7 +394,7 @@ function field(record: TelemetryRecord, column: Column) {
 </script>
 
 <template>
-  <section class="surface records" aria-labelledby="records-title">
+  <section ref="host" class="surface records" aria-labelledby="records-title">
     <div class="records-header">
       <div class="records-title">
         <h2 id="records-title">追踪记录</h2>
@@ -130,128 +408,152 @@ function field(record: TelemetryRecord, column: Column) {
         <details class="column-menu">
           <summary><Columns3 :size="14" />显示列</summary>
           <div class="column-options" role="group" aria-label="显示列">
-            <label v-for="column in fixedColumns" :key="column.key">
+            <label
+              v-for="column in orderedColumns"
+              :key="column.key"
+              :class="{ 'column-attribute-label': column.attribute !== undefined }"
+            >
               <input
                 v-model="visibleKeys"
                 type="checkbox"
                 :value="column.key"
                 :disabled="visibleColumns.length === 1 && visibleKeys.includes(column.key)"
               />
-              {{ column.label }}
+              <span class="column-label" :title="column.label">{{ column.label }}</span>
             </label>
-            <template v-if="attributeColumns.length">
-              <span class="column-group">属性</span>
-              <label v-for="column in attributeColumns" :key="column.key">
-                <input
-                  v-model="visibleKeys"
-                  type="checkbox"
-                  :value="column.key"
-                  :disabled="visibleColumns.length === 1 && visibleKeys.includes(column.key)"
-                />
-                <span class="column-attribute-label" :title="column.label">{{ column.label }}</span>
-              </label>
-            </template>
           </div>
         </details>
       </div>
     </div>
-    <div v-if="!visibleRows.length" class="empty-table">
+    <div v-if="!rows.length" class="empty-table">
       <SearchX :size="27" /><strong>没有匹配的记录</strong><span>调整筛选条件或扩大时间范围。</span>
     </div>
-    <div v-else class="table-scroll" tabindex="0" aria-label="追踪记录表格">
-      <table>
-        <thead>
-          <tr>
-            <th class="tree-cell" scope="col"><span class="sr-only">展开 Span</span></th>
-            <th
-              v-for="column in visibleColumns"
-              :key="column.key"
-              scope="col"
-              :aria-sort="
-                column.key === 'timestamp' ? (ascending ? 'ascending' : 'descending') : undefined
-              "
-            >
-              <button
-                v-if="column.key === 'timestamp'"
-                type="button"
-                class="sort"
-                @click="emit('sort')"
-              >
-                {{ column.label }} <ArrowUp v-if="ascending" :size="13" /><ArrowDown
-                  v-else
-                  :size="13"
-                />
-              </button>
-              <template v-else>{{ column.label }}</template>
-            </th>
-            <th scope="col" class="details-heading"><span class="sr-only">详情</span></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="{ record, depth } in visibleRows"
-            :key="record.id"
-            :class="{ child: depth > 0, context: !matched.has(record.id) }"
+    <div
+      v-else
+      ref="viewport"
+      class="table-viewport"
+      tabindex="0"
+      role="table"
+      aria-label="追踪记录表格"
+      :style="{ height: `${viewportHeight}px` }"
+      @scroll.passive="onScroll"
+    >
+      <div class="table-content" :style="{ minWidth: `${totalWidth}px` }">
+        <div class="table-head" role="row" :style="{ gridTemplateColumns: gridTemplate }">
+          <div class="tree-cell" role="columnheader"><span class="sr-only">展开 Span</span></div>
+          <div
+            v-for="column in visibleColumns"
+            :key="column.key"
+            class="head-cell"
+            :class="{ dragging: draggingKey === column.key }"
+            role="columnheader"
+            draggable="true"
+            :aria-sort="
+              sortKey === column.key
+                ? sortDirection === 'asc'
+                  ? 'ascending'
+                  : 'descending'
+                : 'none'
+            "
+            @dragstart="startDrag($event, column)"
+            @dragover.prevent
+            @drop="dropColumn($event, column)"
+            @dragend="draggingKey = undefined"
           >
-            <td class="tree-cell" :style="{ paddingLeft: `${12 + depth * 11}px` }">
+            <button type="button" class="sort" @click="toggleSort(column)">
+              <span class="head-label">{{ column.label }}</span>
+              <ArrowUp v-if="sortKey === column.key && sortDirection === 'asc'" :size="13" />
+              <ArrowDown v-else-if="sortKey === column.key" :size="13" />
+              <ChevronsUpDown v-else :size="13" class="sort-idle" />
+            </button>
+            <span
+              class="resizer"
+              role="separator"
+              aria-orientation="vertical"
+              @pointerdown="startResize($event, column)"
+              @click.stop
+            />
+          </div>
+        </div>
+        <div
+          class="table-body"
+          role="rowgroup"
+          :style="{ height: `${rows.length * ROW_HEIGHT}px` }"
+        >
+          <div
+            v-for="row in windowRows"
+            :key="row.record.id"
+            class="table-row"
+            :class="{
+              child: row.depth > 0,
+              context: !matched.has(row.record.id),
+              active: activeTraceId !== undefined && row.record.traceId === activeTraceId,
+            }"
+            role="row"
+            :style="{ top: `${row.index * ROW_HEIGHT}px`, gridTemplateColumns: gridTemplate }"
+            @click="emit('focus', row.record)"
+          >
+            <div class="tree-cell" role="cell" :style="{ paddingLeft: `${12 + row.depth * 11}px` }">
               <button
-                v-if="record.children?.length"
+                v-if="row.record.children?.length"
                 type="button"
                 class="branch"
-                :aria-expanded="expanded.has(record.id)"
-                :aria-label="`${expanded.has(record.id) ? '收起' : '展开'} ${record.operation}`"
-                @click="toggleRow(record.id)"
+                :aria-expanded="expanded.has(row.record.id)"
+                :aria-label="`${expanded.has(row.record.id) ? '收起' : '展开'} ${row.record.operation}`"
+                @click="toggleRow(row.record.id)"
               >
-                <ChevronRight :size="15" :class="{ expanded: expanded.has(record.id) }" />
+                <ChevronRight :size="15" :class="{ expanded: expanded.has(row.record.id) }" />
               </button>
-              <span v-else class="leaf" :class="{ nested: depth > 0 }" />
-            </td>
-            <td
+              <span v-else class="leaf" :class="{ nested: row.depth > 0 }" />
+            </div>
+            <div
               v-for="column in visibleColumns"
               :key="column.key"
+              class="cell"
               :class="[
                 column.attribute === undefined ? `column-${column.key}` : 'column-attribute',
                 { mono: column.key !== 'type' },
               ]"
+              role="cell"
             >
-              <span v-if="column.key === 'type'" class="kind" :class="record.type">{{
-                record.type
+              <span v-if="column.key === 'type'" class="kind" :class="row.record.type">{{
+                row.record.type
               }}</span>
-              <button
-                v-else-if="column.key === 'operation'"
-                class="operation"
-                type="button"
-                :title="record.operation"
-                @click="emit('select', record)"
-              >
-                {{ record.operation }}
-              </button>
-              <span v-else class="value" :title="field(record, column)">{{
-                field(record, column)
+              <div v-else-if="column.key === 'target'" class="target-cell">
+                <Tooltip title="打开追踪详情">
+                  <button
+                    type="button"
+                    class="icon-button detail-trigger"
+                    :aria-label="`查看 ${row.record.operation} 详情`"
+                    @click.stop="emit('select', row.record)"
+                  >
+                    <ExternalLink :size="14" />
+                  </button>
+                </Tooltip>
+                <span class="value" :title="row.record.target">{{ row.record.target }}</span>
+              </div>
+              <span v-else class="value" :title="field(row.record, column)">{{
+                field(row.record, column)
               }}</span>
-            </td>
-            <td class="details-cell">
-              <button
-                type="button"
-                class="icon-button"
-                :aria-label="`查看 ${record.operation} 详情`"
-                @click="emit('select', record)"
-              >
-                <ExternalLink :size="14" />
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
-    <div v-if="visibleRows.length" class="table-footer">
-      <span><ChevronsUpDown :size="13" />{{ ascending ? "时间正序" : "时间倒序" }}</span>
-      <span>显示 {{ visibleRows.length }} 行</span>
+    <div v-if="rows.length" class="table-footer">
+      <span
+        ><ChevronsUpDown :size="13" />{{ sortLabel }} ·
+        {{ sortDirection === "asc" ? "正序" : "倒序" }}</span
+      >
+      <span>共 {{ rows.length }} 行</span>
     </div>
   </section>
 </template>
 
 <style scoped>
+.records {
+  overflow: hidden;
+}
 .records-header,
 .records-title,
 .table-actions {
@@ -300,11 +602,11 @@ h2 {
 }
 .column-options {
   position: absolute;
-  z-index: 5;
+  z-index: 6;
   top: calc(100% + 6px);
   right: 0;
   display: grid;
-  min-width: 155px;
+  min-width: 165px;
   max-height: 320px;
   overflow: auto;
   padding: 8px 10px;
@@ -312,18 +614,6 @@ h2 {
   border: 1px solid var(--line);
   border-radius: 8px;
   box-shadow: 0 8px 20px #192b4226;
-}
-.column-group {
-  margin: 5px 0 1px;
-  padding-top: 5px;
-  border-top: 1px solid #e6edf4;
-  color: var(--muted);
-  font-size: 11px;
-}
-.column-attribute-label {
-  max-width: 175px;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .column-options label {
   display: flex;
@@ -336,52 +626,117 @@ h2 {
 .column-options input {
   accent-color: var(--primary);
 }
-.table-scroll {
-  max-height: 460px;
+.column-label {
+  max-width: 175px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.column-attribute-label .column-label {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.table-viewport {
   overflow: auto;
   border-top: 1px solid #e5ecf3;
   border-bottom: 1px solid #e5ecf3;
 }
-table {
+.table-content {
+  position: relative;
   width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  text-align: left;
+}
+.table-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  align-items: stretch;
+  height: 35px;
+  background: #f3f7fb;
+  color: #516a82;
+  font-size: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid #e6edf4;
+}
+.head-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0 11px;
+  border-right: 1px solid #e6edf4;
+  background: inherit;
+  cursor: grab;
+}
+.head-cell.dragging {
+  opacity: 0.55;
+}
+.sort {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.sort:hover {
+  color: var(--primary);
+}
+.head-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sort-idle {
+  opacity: 0.35;
+}
+.resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 7px;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+}
+.resizer:hover {
+  background: #cfe0f2;
+}
+.table-body {
+  position: relative;
+}
+.table-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: grid;
+  align-items: center;
+  height: 38px;
+  width: 100%;
+  border-bottom: 1px solid #edf2f6;
+  color: #304863;
   font-size: 12px;
   white-space: nowrap;
 }
-th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: #f3f7fb;
-  color: #516a82;
-  font-weight: 600;
-  height: 35px;
-  border-bottom: 1px solid #e6edf4;
-}
-th,
-td {
-  padding: 0 11px;
-}
-td {
-  height: 38px;
-  border-bottom: 1px solid #edf2f6;
-  color: #304863;
-}
-tr:last-child td {
-  border-bottom: 0;
-}
-tbody tr.child {
+.table-row.child {
   background: #f8fbfe;
 }
-tbody tr:hover {
+.table-row:hover {
   background: #edf5ff;
 }
-.context td {
+.table-row.active {
+  background: #e6f0fe;
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.table-row.context {
   color: #677d93;
 }
 .tree-cell {
+  display: flex;
+  align-items: center;
   width: 38px;
   padding: 0 1px 0 12px;
 }
@@ -413,42 +768,34 @@ tbody tr:hover {
   border-left: 1px solid #9fb6cd;
   border-bottom: 1px solid #9fb6cd;
 }
-.sort,
-.operation {
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-.sort {
-  display: inline-flex;
+.cell {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  color: var(--primary);
+  min-width: 0;
+  padding: 0 11px;
+  overflow: hidden;
 }
-.operation {
-  color: #1b4f91;
-  font-family: inherit;
-  font-weight: 600;
-}
-.operation:hover {
-  text-decoration: underline;
-}
-.value,
-.operation {
-  display: inline-block;
-  max-width: 225px;
+.value {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  vertical-align: middle;
+  white-space: nowrap;
 }
 .column-duration {
   color: #284e86;
 }
-.details-cell,
-.details-heading {
-  width: 43px;
-  padding: 0 6px 0 0;
-  text-align: center;
+.target-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.detail-trigger {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: #537395;
 }
 .table-footer {
   display: flex;

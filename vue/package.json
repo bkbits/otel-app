@@ -12,6 +12,7 @@
     "format": "vp fmt src/"
   },
   "dependencies": {
+    "@juggle/resize-observer": "^3.4.0",
     "@lucide/vue": "^1.87.0",
     "antdv-next": "^1.8.3",
     "axios": "^1.22.0",

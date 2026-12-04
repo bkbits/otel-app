@@ -13,7 +13,7 @@ const { traces, activeId } = defineProps<{
 const emit = defineEmits<{ select: [traceId: string] }>();
 const mode = shallowRef("waterfall");
 const modes = [
-  { label: "水平瀑布图", value: "waterfall", icon: h(ChartNoAxesGantt, { size: 14 }) },
+  { label: "性能瀑布图", value: "waterfall", icon: h(ChartNoAxesGantt, { size: 14 }) },
   { label: "火焰图", value: "flame", icon: h(Flame, { size: 14 }) },
 ];
 const root = computed(() => traces.find((trace) => trace.traceId === activeId) ?? traces[0]);

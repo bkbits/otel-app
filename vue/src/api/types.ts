@@ -34,12 +34,23 @@ export interface TelemetryRecord {
   children?: TelemetryRecord[];
 }
 
-/** 客户端筛选条件：target/operation 模糊，type 精确，attributes 同键 OR、不同键 AND */
+/** 属性数值范围筛选（`_ns` 结尾的属性使用闭区间） */
+export interface AttributeRange {
+  min?: number;
+  max?: number;
+}
+
+/**
+ * 客户端筛选条件：target/operation 模糊，type 精确，attributes 同键 OR、不同键 AND；
+ * attributeRanges 为数值闭区间，attributeSearch 为取值模糊匹配。
+ */
 export interface RecordFilters {
   target: string | undefined;
   operation: string | undefined;
   type: "all" | "event" | "span";
   attributes: Record<string, string[]>;
+  attributeRanges: Record<string, AttributeRange>;
+  attributeSearch: Record<string, string>;
 }
 
 export interface Credentials {

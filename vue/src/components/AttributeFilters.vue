@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from "vue";
-import { Input } from "antdv-next";
+import { Input, InputNumber } from "antdv-next";
 import { ChevronDown, ListFilter, Search, X } from "@lucide/vue";
 import { useTelemetryStore } from "@/stores/telemetry";
 
@@ -9,42 +9,76 @@ const search = shallowRef("");
 const open = shallowRef(new Set(["otel.status_code", "deployment.environment"]));
 const loaded = shallowRef(new Set<string>());
 const pending = shallowRef(new Set<string>());
+/** 预加载上限与并发数，避免属性过多时一次打满接口 */
+const PRELOAD_LIMIT = 40;
+const PRELOAD_CONCURRENCY = 4;
 
-const activeCount = computed(() =>
-  Object.values(store.filters.attributes).reduce((count, values) => count + values.length, 0),
-);
+const activeCount = computed(() => {
+  const selected = Object.values(store.filters.attributes).reduce(
+    (count, values) => count + values.length,
+    0,
+  );
+  const ranges = Object.keys(store.filters.attributeRanges).length;
+  const searches = Object.values(store.filters.attributeSearch).filter((query) =>
+    query?.trim(),
+  ).length;
+  return selected + ranges + searches;
+});
+
+/** `_ns` 结尾的属性是纳秒数值，用范围筛选代替单值筛选 */
+function isRangeKey(key: string) {
+  return key.endsWith("_ns");
+}
 
 const groups = computed(() => {
   const query = search.value?.trim().toLowerCase() ?? "";
   return [...store.attributeKeys]
     .sort((a, b) => a.localeCompare(b))
     .flatMap((key) => {
+      const range = isRangeKey(key);
       const selected = store.filters.attributes[key] ?? [];
       const values = new Set([...(store.attributeValues[key] ?? []), ...selected]);
       const options = [...values].filter(
-        (value) =>
-          key.toLowerCase().includes(query) ||
-          value.toLowerCase().includes(query) ||
-          selected.includes(value),
+        (value) => !query || value.toLowerCase().includes(query) || selected.includes(value),
       );
-      // 键名命中搜索时，即使取值尚未加载也保留分组
-      return options.length || key.toLowerCase().includes(query) ? [{ key, options }] : [];
+      // 未加载取值时也保留分组，便于直接输入范围或模糊条件
+      const keyMatches = !query || key.toLowerCase().includes(query);
+      return keyMatches || options.length || (range && !query) ? [{ key, options, range }] : [];
     });
 });
 
-/** 懒加载属性取值，失败时保持空列表（store 内部已记录错误） */
-async function loadValues(key: string) {
-  if (loaded.value.has(key) || pending.value.has(key)) return;
+/** 取值未加载完成前用 ? 占位，避免显示成 0 */
+function groupCount(group: { key: string; options: string[] }) {
+  const selected = store.filters.attributes[group.key]?.length ?? 0;
+  if (selected) return String(selected);
+  if (!loaded.value.has(group.key)) return "?";
+  return String(group.options.length);
+}
+
+/** 懒加载属性取值，失败时保持未加载状态以便重试 */
+async function loadValues(key: string): Promise<boolean> {
+  if (isRangeKey(key) || loaded.value.has(key)) return true;
+  if (pending.value.has(key)) return false;
   pending.value = new Set(pending.value).add(key);
   try {
-    await store.loadAttributeValues(key);
-    loaded.value = new Set(loaded.value).add(key);
-  } catch {
-    // 取值接口失败时静默处理
+    const ok = await store.loadAttributeValues(key);
+    if (ok) loaded.value = new Set(loaded.value).add(key);
+    return ok;
   } finally {
     const next = new Set(pending.value);
     next.delete(key);
     pending.value = next;
+  }
+}
+
+/** 预加载属性取值，避免分组计数与可选值长期显示为空 */
+async function preloadValues() {
+  const candidates = [...new Set([...open.value, ...store.attributeKeys])].filter(
+    (key) => !isRangeKey(key),
+  );
+  const keys = candidates.slice(0, PRELOAD_LIMIT);
+  for (let index = 0; index < keys.length; index += PRELOAD_CONCURRENCY) {
+    await Promise.all(keys.slice(index, index + PRELOAD_CONCURRENCY).map((key) => loadValues(key)));
   }
 }
 
@@ -64,32 +98,49 @@ function setValue(key: string, value: string, checked: boolean) {
   else delete store.filters.attributes[key];
 }
 
+function setSearchValue(key: string, value: string) {
+  if (value?.trim()) store.filters.attributeSearch[key] = value;
+  else delete store.filters.attributeSearch[key];
+}
+
+function rangeBound(key: string, bound: "min" | "max") {
+  return store.filters.attributeRanges[key]?.[bound];
+}
+
+function setRangeBound(key: string, bound: "min" | "max", value: string | number | null) {
+  const next = { ...(store.filters.attributeRanges[key] ?? {}) };
+  const numeric = value === null || value === "" ? Number.NaN : Number(value);
+  if (Number.isFinite(numeric)) next[bound] = numeric;
+  else delete next[bound];
+  if (next.min === undefined && next.max === undefined) delete store.filters.attributeRanges[key];
+  else store.filters.attributeRanges[key] = next;
+}
+
 function clear() {
   for (const key of Object.keys(store.filters.attributes)) delete store.filters.attributes[key];
+  for (const key of Object.keys(store.filters.attributeRanges))
+    delete store.filters.attributeRanges[key];
+  for (const key of Object.keys(store.filters.attributeSearch))
+    delete store.filters.attributeSearch[key];
 }
 
-// 搜索时预取键名命中的取值，最多 20 个键，避免请求过多
+// 搜索时补加载尚未加载的取值，保证按取值搜索也能命中
 watch(search, async (value) => {
-  const query = value?.trim().toLowerCase() ?? "";
-  if (!query) return;
-  const keys = store.attributeKeys.filter((key) => key.toLowerCase().includes(query)).slice(0, 20);
+  if (!value?.trim()) return;
+  const keys = store.attributeKeys
+    .filter((key) => !isRangeKey(key) && !loaded.value.has(key))
+    .slice(0, 20);
   await Promise.all(keys.map((key) => loadValues(key)));
 });
 
-/** 加载已展开键的取值 */
-async function loadOpenValues() {
-  const keys = [...open.value].filter((key) => store.attributeKeys.includes(key));
-  await Promise.all(keys.map((key) => loadValues(key)));
-}
-
-// 时间范围变化后已缓存的取值失效，重新加载已展开的键
+// 时间范围变化后取值缓存失效，重新预加载
 watch([() => store.start, () => store.end], async () => {
   loaded.value = new Set();
-  await loadOpenValues();
+  await preloadValues();
 });
 
-// 属性键列表就绪后自动加载默认展开键的取值
-watch(() => store.attributeKeys, loadOpenValues, { immediate: true });
+// 属性键列表就绪后预加载取值
+watch(() => store.attributeKeys, preloadValues, { immediate: true });
 </script>
 
 <template>
@@ -121,22 +172,52 @@ watch(() => store.attributeKeys, loadOpenValues, { immediate: true });
       >
         <ChevronDown :size="14" :class="{ closed: !open.has(group.key) && !search?.trim() }" />
         <span class="mono">{{ group.key }}</span>
-        <span class="option-count">{{
-          store.filters.attributes[group.key]?.length || group.options.length
-        }}</span>
+        <span v-if="!group.range" class="option-count">{{ groupCount(group) }}</span>
+        <span v-else class="option-count range-hint">范围</span>
       </button>
       <div v-if="open.has(group.key) || search?.trim()" class="group-options">
-        <div v-if="!group.options.length" class="loading">
-          {{ pending.has(group.key) ? "加载中…" : "无可选值" }}
-        </div>
-        <label v-for="value in group.options" :key="value">
-          <input
-            type="checkbox"
-            :checked="store.filters.attributes[group.key]?.includes(value)"
-            @change="setValue(group.key, value, ($event.target as HTMLInputElement).checked)"
-          />
-          <span class="mono">{{ value }}</span>
-        </label>
+        <template v-if="group.range">
+          <div class="range-filter">
+            <InputNumber
+              size="small"
+              :value="rangeBound(group.key, 'min')"
+              placeholder="最小值"
+              aria-label="最小值"
+              @update:value="setRangeBound(group.key, 'min', $event)"
+            />
+            <span class="range-separator">~</span>
+            <InputNumber
+              size="small"
+              :value="rangeBound(group.key, 'max')"
+              placeholder="最大值"
+              aria-label="最大值"
+              @update:value="setRangeBound(group.key, 'max', $event)"
+            />
+          </div>
+        </template>
+        <template v-else>
+          <div class="value-search">
+            <Input
+              size="small"
+              :value="store.filters.attributeSearch[group.key] ?? ''"
+              placeholder="模糊匹配取值"
+              aria-label="模糊匹配取值"
+              allow-clear
+              @update:value="setSearchValue(group.key, $event)"
+            />
+          </div>
+          <div v-if="!group.options.length" class="loading">
+            {{ pending.has(group.key) ? "加载中…" : "无可选值" }}
+          </div>
+          <label v-for="value in group.options" :key="value">
+            <input
+              type="checkbox"
+              :checked="store.filters.attributes[group.key]?.includes(value)"
+              @change="setValue(group.key, value, ($event.target as HTMLInputElement).checked)"
+            />
+            <span class="mono">{{ value }}</span>
+          </label>
+        </template>
       </div>
     </div>
   </aside>
@@ -215,8 +296,23 @@ h2 {
   border-radius: 5px;
   padding: 1px 5px;
 }
+.range-hint {
+  color: #147e81;
+  background: #e8f5f4;
+}
 .group-options {
   padding: 0 13px 8px 32px;
+}
+.value-search,
+.range-filter {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 0 6px;
+}
+.range-separator {
+  color: var(--muted);
+  font-size: 11.5px;
 }
 .group-options label {
   display: flex;

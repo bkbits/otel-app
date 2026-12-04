@@ -13,13 +13,13 @@ import {
   message,
 } from "antdv-next";
 import { Clock3, Radio, RotateCcw, Server, Trash2 } from "@lucide/vue";
-import type { Dayjs } from "dayjs";
+import dayjs, { type Dayjs } from "dayjs";
 import AttributeFilters from "@/components/AttributeFilters.vue";
 import TelemetryOverview from "@/components/TelemetryOverview.vue";
 import TelemetryTable from "@/components/TelemetryTable.vue";
 import TraceDetails from "@/components/TraceDetails.vue";
 import TracePerformance from "@/components/TracePerformance.vue";
-import { useTelemetryStore, type TelemetryRecord } from "@/stores/telemetry";
+import { TIME_PRESETS, useTelemetryStore, type TelemetryRecord } from "@/stores/telemetry";
 
 const store = useTelemetryStore();
 
@@ -34,19 +34,31 @@ const performanceTraces = computed(() => {
     .filter((record) => record.type === "span" && !record.parentId && visible.has(record.traceId))
     .sort((a, b) => b.timestamp - a.timestamp);
 });
+/** 追踪性能实际展示的 trace：优先当前选中，否则回退首条 */
+const currentTraceId = computed(() => {
+  const selected = performanceTraces.value.find((trace) => trace.traceId === activeTraceId.value);
+  return (selected ?? performanceTraces.value[0])?.traceId;
+});
 const serviceModel = computed({
   get: () => store.service,
   set: (value: string) => store.setService(value),
 });
-const rangeModel = computed({
-  get: () => store.minutes,
-  set: (value: number) => store.setRange(value),
+const presetModel = computed<string | undefined>({
+  get: () => store.preset || undefined,
+  set: (value) => {
+    if (typeof value === "string" && value) store.applyPreset(value);
+  },
 });
+const presetOptions = TIME_PRESETS.map((item) => ({ value: item.key, label: item.label }));
+const rangeModel = computed<[Dayjs, Dayjs]>(() => [dayjs(store.start), dayjs(store.end)]);
 const serviceOptions = computed(() => store.services.map((value) => ({ value, label: value })));
-const rangeOptions = [5, 15, 30, 60, 120].map((value) => ({
-  value,
-  label: value === 120 ? "过去 2 小时" : `过去 ${value} 分钟`,
-}));
+
+/** 时间区间手动变化即视为自定义区间 */
+function setRange(value: Dayjs[] | null) {
+  const [from, to] = value ?? [];
+  if (!from || !to) return;
+  store.setRange(from.valueOf(), to.valueOf());
+}
 const typeOptions = [
   { value: "all", label: "全部类型" },
   { value: "span", label: "span" },
@@ -92,6 +104,13 @@ function showRecord(record: TelemetryRecord) {
   selection.value = { record, root };
   if (root.type === "span") activeTraceId.value = root.traceId;
   detailOpen.value = true;
+}
+
+/** 点击行：只切换“追踪性能”当前选中的追踪，不打开详情 */
+function focusRecord(record: TelemetryRecord) {
+  const root =
+    store.records.find((entry) => entry.traceId === record.traceId && !entry.parentId) ?? record;
+  if (root.type === "span") activeTraceId.value = root.traceId;
 }
 
 const deleteOpen = shallowRef(false);
@@ -164,15 +183,29 @@ async function confirmDelete() {
       </div>
       <div class="time-controls">
         <label class="time-select" for="range"
-          ><Clock3 :size="16" /><span class="sr-only">时间范围</span>
+          ><Clock3 :size="16" /><span class="sr-only">时间预设</span>
           <Select
             id="range"
-            v-model:value="rangeModel"
-            :options="rangeOptions"
+            v-model:value="presetModel"
+            :options="presetOptions"
             :virtual="false"
             variant="borderless"
+            placeholder="自定义区间"
           />
         </label>
+        <div class="time-range">
+          <span class="sr-only">时间区间</span>
+          <DateRangePicker
+            id="time-range"
+            :value="rangeModel"
+            :default-picker-value="rangeModel"
+            show-time
+            format="YYYY-MM-DD HH:mm:ss"
+            :allow-clear="false"
+            :placeholder="['起始时间', '结束时间']"
+            @update:value="setRange"
+          />
+        </div>
         <div class="live-control" :class="{ running: store.live }">
           <Radio :size="16" /><label for="live-switch">自动刷新</label
           ><Switch
@@ -244,10 +277,10 @@ async function confirmDelete() {
         <TelemetryTable
           :records="store.records"
           :matched="store.matched"
-          :ascending="store.ascending"
           :filter-key="filterKey"
-          @sort="store.ascending = !store.ascending"
+          :active-trace-id="currentTraceId"
           @select="showRecord"
+          @focus="focusRecord"
         />
       </div>
     </div>
@@ -362,6 +395,11 @@ p {
 .time-select > :deep(.ant-select) {
   min-width: 122px;
 }
+.time-range :deep(.ant-picker) {
+  width: 348px;
+  min-height: 34px;
+  border-radius: 7px;
+}
 .live-control.running {
   color: #116d72;
   background: #edf9f6;
@@ -455,6 +493,10 @@ p {
   }
   .filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .time-range,
+  .time-range :deep(.ant-picker) {
+    width: 100%;
   }
   .workspace-grid {
     grid-template-columns: minmax(0, 1fr);

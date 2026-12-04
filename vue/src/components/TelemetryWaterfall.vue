@@ -13,7 +13,7 @@ useChartCanvas(
 </script>
 
 <template>
-  <div ref="host" class="chart"><canvas ref="canvas" role="img" aria-label="水平性能瀑布图" /></div>
+  <div ref="host" class="chart"><canvas ref="canvas" role="img" aria-label="性能瀑布图" /></div>
 </template>
 
 <style scoped>
