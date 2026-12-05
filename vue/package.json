@@ -18,10 +18,10 @@
     "axios": "^1.22.0",
     "dayjs": "^1.11.23",
     "flame-chart-js": "^3.3.0",
+    "markstream-vue": "^2.0.33",
     "pinia": "^4.0.3",
     "vue": "^3.5.42",
-    "vue-router": "^5.3.1",
-    "vue-stream-markdown": "2.2.0"
+    "vue-router": "^5.3.1"
   },
   "devDependencies": {
     "@tsconfig/node24": "^24.0.5",

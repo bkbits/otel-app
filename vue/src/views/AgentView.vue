@@ -23,9 +23,8 @@ import {
   Zap,
 } from "@lucide/vue";
 import { ResizeObserver } from "@juggle/resize-observer";
-import { Markdown } from "vue-stream-markdown";
-import "vue-stream-markdown/index.css";
-import "vue-stream-markdown/theme.css";
+import MarkdownRender from "markstream-vue";
+import "markstream-vue/index.css";
 import { agentChatStream, agentReset, fetchAgentStatus } from "@/api";
 import { apiErrorMessage } from "@/api/http";
 import type { AgentStatusResponse, AgentToolCall, ReasoningEffort } from "@/api/types";
@@ -202,6 +201,55 @@ function followStream(force = false) {
   void scrollToBottom();
 }
 
+/** 内部可滚动区域的跟随状态（折叠卡片正文、工具输出等） */
+interface StickyEntry {
+  state: { height: number; frame: number };
+  observer: MutationObserver;
+}
+
+const stickyEntries = new WeakMap<HTMLElement, StickyEntry>();
+
+/** details 折叠时子元素仍有布局尺寸，必须用 checkVisibility 判断是否真的渲染 */
+function isRendered(element: HTMLElement) {
+  return typeof element.checkVisibility === "function" ? element.checkVisibility() : true;
+}
+
+/**
+ * 折叠卡片正文、工具输出等内部可滚动区域：追加新内容时，若该区域当时已贴底则跟随到最底部。
+ * 折叠（未渲染）期间不做判定，用户上滚后也不会被拉回底部。
+ */
+const vStickBottom = {
+  mounted(el: HTMLElement) {
+    const state = { height: el.scrollHeight, frame: 0 };
+    const observer = new MutationObserver(() => {
+      // 重新排程，避免上一帧被后台节流吞掉后再也不执行
+      if (state.frame) cancelAnimationFrame(state.frame);
+      state.frame = requestAnimationFrame(() => {
+        state.frame = 0;
+        if (!isRendered(el)) return;
+        const height = el.scrollHeight;
+        if (height <= state.height + 1) {
+          state.height = height;
+          return;
+        }
+        // 内容变高不会改变 scrollTop，所以用“追加前”的高度判断当时是否贴底
+        const atBottom = el.scrollTop + el.clientHeight >= state.height - 20;
+        state.height = height;
+        if (atBottom) el.scrollTop = height;
+      });
+    });
+    observer.observe(el, { childList: true, characterData: true, subtree: true });
+    stickyEntries.set(el, { state, observer });
+  },
+  unmounted(el: HTMLElement) {
+    const entry = stickyEntries.get(el);
+    if (!entry) return;
+    if (entry.state.frame) cancelAnimationFrame(entry.state.frame);
+    entry.observer.disconnect();
+    stickyEntries.delete(el);
+  },
+};
+
 /** 仍在执行中的工具调用数量 */
 function runningSteps(steps: ToolStep[]) {
   return steps.filter((step) => step.state === "running").length;
@@ -312,10 +360,20 @@ async function clearConversation() {
 
 function formatArgs(args: unknown): string {
   try {
-    return JSON.stringify(args);
+    return JSON.stringify(args, null, 2) ?? String(args);
   } catch {
     return String(args);
   }
+}
+
+/** 把结构化文本包成 markdown 代码块（围栏比内容中最长的反引号串更长，避免提前闭合） */
+function codeFence(text: string, language = "json") {
+  const longest = [...text.matchAll(/`+/g)].reduce(
+    (max, match) => Math.max(max, match[0].length),
+    0,
+  );
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}${language}\n${text}\n${fence}`;
 }
 </script>
 
@@ -402,7 +460,14 @@ function formatArgs(args: unknown): string {
           </header>
           <details v-if="item.reasoning" class="reasoning" :open="item.reasoningOpen">
             <summary><Brain :size="13" />推理过程</summary>
-            <div class="reasoning-body">{{ item.reasoning }}</div>
+            <div class="reasoning-body markdown-panel" v-stick-bottom>
+              <MarkdownRender
+                mode="chat"
+                :content="item.reasoning"
+                :final="!item.streaming"
+                :fade="false"
+              />
+            </div>
           </details>
           <details v-if="item.steps.length" class="tool-calls">
             <summary>
@@ -423,22 +488,36 @@ function formatArgs(args: unknown): string {
                     ><CircleAlert :size="12" />失败</span
                   >
                 </div>
-                <div class="tool-args mono">{{ formatArgs(step.args) }}</div>
-                <div v-if="step.resultPreview" class="tool-result mono">
-                  {{ step.resultPreview }}
+                <div class="tool-args markdown-panel" v-stick-bottom>
+                  <MarkdownRender
+                    mode="chat"
+                    :content="codeFence(formatArgs(step.args))"
+                    :final="true"
+                    :fade="false"
+                  />
+                </div>
+                <div v-if="step.resultPreview" class="tool-result markdown-panel" v-stick-bottom>
+                  <MarkdownRender
+                    mode="chat"
+                    :content="codeFence(step.resultPreview)"
+                    :final="true"
+                    :fade="false"
+                  />
                 </div>
               </li>
             </ol>
           </details>
-          <p v-if="item.role === 'user'" class="message-body">{{ item.content }}</p>
-          <Markdown
-            v-else-if="item.content"
-            class="message-markdown"
-            :content="item.content"
-            :mode="item.streaming ? 'streaming' : 'static'"
-            :controls="false"
-            :enable-animate="false"
-          />
+          <div v-if="item.role === 'user'" class="message-markdown markdown-panel">
+            <MarkdownRender mode="chat" :content="item.content" :final="true" :fade="false" />
+          </div>
+          <div v-else-if="item.content" class="message-markdown markdown-panel">
+            <MarkdownRender
+              mode="chat"
+              :content="item.content"
+              :final="!item.streaming"
+              :fade="false"
+            />
+          </div>
           <div v-if="item.streaming && !item.content && !item.steps.length" class="pending">
             <Spin size="small" />正在分析…
           </div>
@@ -473,7 +552,7 @@ function formatArgs(args: unknown): string {
       <div class="composer-row">
         <Input.TextArea
           v-model:value="input"
-          :auto-size="{ minRows: 2, maxRows: 6 }"
+          :auto-size="{ minRows: 3, maxRows: 8 }"
           :disabled="sending || !ready"
           :placeholder="
             ready ? '描述你想分析的性能问题…' : '请先在「模型设置」完成 provider 与默认模型配置'
@@ -607,35 +686,43 @@ function formatArgs(args: unknown): string {
   font-weight: 400;
   font-size: 11.5px;
 }
-.message-body {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: #1f3a58;
-  font-size: 13px;
-  line-height: 1.65;
-}
-/* 与页面配色对齐（组件默认取自自带 theme.css 的 oklch 调色板）；
-   `message-markdown` 与组件根元素是同一个节点，故变量直接写在自身 */
 .message-markdown {
   font-size: 13px;
   white-space: normal;
-  --foreground: #1f3a58;
-  --background: #ffffff;
-  --border: #e3ecf5;
-  --muted: #f4f8fc;
-  --muted-foreground: #526b83;
-  --primary: #1b4f91;
-  --primary-foreground: #ffffff;
-  /* 对话框内正文 13px，把自带的大号标题变量收敛到聊天量级 */
-  --text-3xl-fontSize: 17px;
-  --text-3xl-lineHeight: 24px;
-  --text-2xl-fontSize: 16px;
-  --text-2xl-lineHeight: 23px;
-  --text-xl-fontSize: 15px;
-  --text-xl-lineHeight: 22px;
-  --text-lg-fontSize: 14px;
-  --text-lg-lineHeight: 21px;
+}
+/* markdown 渲染区（回答 / 推理 / 工具输出）：统一收敛到页面配色与聊天字号。
+   变量必须写在渲染器自己的 `.markstream-vue` 根节点上：容器自带同名声明，靠继承无效 */
+.markdown-panel :deep(.markstream-vue) {
+  --ms-foreground: 212 48% 23%;
+  --ms-muted-foreground: 209 20% 44%;
+  --ms-muted: 210 57% 97%;
+  --ms-border: 210 35% 90%;
+  --ms-info: 215 85% 42%;
+  --ms-radius: 6px;
+  --ms-font-mono: var(--mono);
+  --markstream-code-font-family: var(--mono);
+  --ms-text-body: 13px;
+  --ms-leading-body: 1.7;
+  --ms-text-h1: 17px;
+  --ms-text-h2: 16px;
+  --ms-text-h3: 15px;
+  --ms-text-h4: 14px;
+  --ms-flow-paragraph-y: 0.7em;
+  --ms-flow-list-y: 0.6em;
+  --ms-flow-table-y: 1em;
+  --ms-flow-codeblock-y: 0.8em;
+  --ms-flow-heading-2-mt: 1.1em;
+  --ms-flow-heading-3-mt: 0.9em;
+  --code-bg: #fbfdff;
+  --code-border: #e3ecf5;
+}
+.reasoning-body.markdown-panel :deep(.markstream-vue),
+.tool-args.markdown-panel :deep(.markstream-vue),
+.tool-result.markdown-panel :deep(.markstream-vue) {
+  --ms-text-body: 11.5px;
+  --ms-leading-body: 1.6;
+  --ms-flow-paragraph-y: 0.5em;
+  --ms-flow-codeblock-y: 0;
 }
 .reasoning {
   font-size: 12px;
@@ -658,10 +745,6 @@ function formatArgs(args: unknown): string {
   border: 1px solid #e3ecf5;
   border-radius: 6px;
   color: #526b83;
-  font-size: 11.5px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
   max-height: 220px;
   overflow: auto;
 }
@@ -723,16 +806,9 @@ function formatArgs(args: unknown): string {
 .tool-args,
 .tool-result {
   margin-top: 3px;
-  padding: 5px 7px;
-  background: #f4f8fc;
-  border: 1px solid #e3ecf5;
-  border-radius: 6px;
-  color: #3d5a79;
-  font-size: 11.5px;
-  white-space: pre-wrap;
-  word-break: break-all;
   max-height: 150px;
   overflow: auto;
+  border-radius: 6px;
 }
 .pending {
   display: flex;
