@@ -4,6 +4,7 @@ use std::time::Duration;
 use sa_token_plugin_axum::SaTokenState;
 use tokio::sync::{broadcast, mpsc};
 
+use crate::agent::AgentRuntime;
 use crate::config::AppConfig;
 use crate::db::{self, Pool};
 use crate::model::{Record, RecordDto};
@@ -34,6 +35,8 @@ pub struct AppState {
     pub ingests: mpsc::Sender<Vec<Record>>,
     /// 丢弃计数（写入通道饱和时累加）
     pub dropped: Arc<std::sync::atomic::AtomicU64>,
+    /// 分析智能体运行时
+    pub agent: Arc<AgentRuntime>,
 }
 
 impl AppState {
@@ -51,11 +54,12 @@ impl AppState {
 
         Self {
             config,
-            pool,
+            pool: pool.clone(),
             sa_token,
             events,
             ingests,
             dropped,
+            agent: Arc::new(AgentRuntime::new(pool)),
         }
     }
 

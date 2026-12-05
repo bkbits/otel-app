@@ -140,3 +140,164 @@ export interface DeletePayload {
   end?: number;
   before?: number;
 }
+
+// ===== 模型服务商（provider）与模型配置 =====
+
+export type ProviderKind = "openai" | "anthropic";
+
+/** 单个模型配置 */
+export interface ProviderModel {
+  id: number;
+  name: string;
+  displayName: string;
+  contextLength: number;
+  maxOutputTokens: number;
+  supportsImages: boolean;
+  isDefault: boolean;
+}
+
+/** 一个服务商及其模型（密钥不下发，仅给出提示） */
+export interface Provider {
+  id: number;
+  name: string;
+  kind: string;
+  baseUrl: string;
+  enabled: boolean;
+  isDefault: boolean;
+  hasKey: boolean;
+  keyHint: string;
+  models: ProviderModel[];
+}
+
+export interface ProvidersResponse {
+  providers: Provider[];
+  defaultProviderId: number | null;
+  defaultModelId: number | null;
+}
+
+/** 提交的模型配置；`id` 省略表示新增 */
+export interface ProviderModelInput {
+  id?: number;
+  name: string;
+  displayName: string;
+  contextLength: number;
+  maxOutputTokens: number;
+  supportsImages: boolean;
+  isDefault: boolean;
+}
+
+/** 提交的服务商配置；`apiKey` 省略表示保持原密钥 */
+export interface ProviderInput {
+  name: string;
+  kind: string;
+  baseUrl: string;
+  apiKey?: string;
+  enabled: boolean;
+  models: ProviderModelInput[];
+}
+
+/** 连通性测试请求；带 providerId 时其余字段为可选覆盖 */
+export interface ProviderTestPayload {
+  providerId?: number;
+  kind?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  model?: string;
+}
+
+export interface ProviderTestResponse {
+  ok: boolean;
+  reply: string;
+  provider: string;
+  model: string;
+  elapsedMs: number;
+}
+
+// ===== 分析智能体 =====
+
+/** 内置工具说明 */
+export interface AgentToolInfo {
+  name: string;
+  description: string;
+}
+
+/** GET /api/agent/status */
+export interface AgentStatusResponse {
+  ready: boolean;
+  providerId: number | null;
+  providerName: string | null;
+  providerKind: string | null;
+  modelId: number | null;
+  modelName: string | null;
+  modelDisplayName: string | null;
+  contextLength: number | null;
+  maxOutputTokens: number | null;
+  supportsImages: boolean | null;
+  toolCount: number;
+  tools: AgentToolInfo[];
+  systemPromptManaged: boolean;
+  readyReason: string | null;
+}
+
+/** 一次工具调用记录 */
+export interface AgentToolCall {
+  name: string;
+  args: unknown;
+  ok: boolean;
+  resultPreview: string;
+  elapsedMs: number;
+}
+
+/** 随提问附带的数据范围（用户在分析页正在查看的服务与区间） */
+export interface AgentScope {
+  service?: string;
+  startMs?: number;
+  endMs?: number;
+}
+
+/** 思考等级（与 rig 的 Effort 一致） */
+export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface AgentChatPayload {
+  conversationId?: string;
+  message: string;
+  scope?: AgentScope;
+  /** 省略时由服务端默认；仅对支持该参数的模型生效 */
+  reasoningEffort?: ReasoningEffort;
+}
+
+/** 流式问答事件（与后端 `AgentStreamEvent` 一一对应） */
+export type AgentStreamEvent =
+  | { type: "start"; conversationId: string; provider: string; model: string }
+  | { type: "reasoning"; text: string }
+  | { type: "delta"; text: string }
+  | { type: "toolStarted"; name: string; args: unknown }
+  | { type: "tool"; record: AgentToolCall }
+  | {
+      type: "done";
+      conversationId: string;
+      reply: string;
+      provider: string;
+      model: string;
+      elapsedMs: number;
+      inputTokens: number | null;
+      outputTokens: number | null;
+      totalTokens: number | null;
+      reasoningTokens: number | null;
+      toolCalls: AgentToolCall[];
+    }
+  | { type: "error"; message: string };
+
+/** POST /api/agent/chat */
+export interface AgentChatResponse {
+  conversationId: string;
+  reply: string;
+  provider: string;
+  model: string;
+  elapsedMs: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  reasoningTokens: number | null;
+  toolCalls: AgentToolCall[];
+}

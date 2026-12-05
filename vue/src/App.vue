@@ -46,7 +46,11 @@ async function logout() {
           <span class="brand-mark"><Activity :size="19" :stroke-width="2.5" /></span>
           <span>OpenTelemetry</span>
         </RouterLink>
-        <nav aria-label="主导航" class="navigation"><RouterLink to="/">追踪分析</RouterLink></nav>
+        <nav aria-label="主导航" class="navigation">
+          <RouterLink to="/">追踪分析</RouterLink>
+          <RouterLink to="/agent">分析智能体</RouterLink>
+          <RouterLink to="/settings">模型设置</RouterLink>
+        </nav>
         <div class="account">
           <span class="demo"><i />实时数据</span>
           <button

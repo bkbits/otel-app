@@ -65,6 +65,7 @@ pub fn init(path: &Path) -> anyhow::Result<Pool> {
 
     let conn = pool.get()?;
     conn.execute_batch(SCHEMA)?;
+    conn.execute_batch(crate::settings::SCHEMA)?;
     Ok(pool)
 }
 
@@ -372,7 +373,7 @@ fn push_time_range(sql: &mut String, args: &mut Vec<Value>, range: &TimeRange, c
     }
 }
 
-fn value_to_string(value: Value) -> String {
+pub(crate) fn value_to_string(value: Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::Integer(i) => i.to_string(),

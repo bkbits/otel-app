@@ -16,6 +16,11 @@ opentelemetry-proto = { version = "0.33", default-features = false, features = [
 ] }
 prost = "0.14"
 r2d2 = "0.8"
+rig = { version = "0.47", default-features = false, features = [
+  "agent",
+  "reqwest",
+  "rustls",
+] }
 r2d2_sqlite = "0.38"
 rusqlite = { version = "0.43", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = [

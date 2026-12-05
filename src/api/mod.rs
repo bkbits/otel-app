@@ -3,8 +3,10 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use sa_token_plugin_axum::SaTokenError;
 
+pub mod agent;
 pub mod auth;
 pub mod delete;
+pub mod providers;
 pub mod records;
 pub mod ws;
 
@@ -14,7 +16,9 @@ pub enum ApiError {
     BadRequest(String),
     Unauthorized(String),
     Forbidden(String),
+    NotFound(String),
     Unavailable(String),
+    BadGateway(String),
     Internal(String),
 }
 
@@ -24,7 +28,9 @@ impl ApiError {
             ApiError::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
             ApiError::Unauthorized(message) => (StatusCode::UNAUTHORIZED, message),
             ApiError::Forbidden(message) => (StatusCode::FORBIDDEN, message),
+            ApiError::NotFound(message) => (StatusCode::NOT_FOUND, message),
             ApiError::Unavailable(message) => (StatusCode::SERVICE_UNAVAILABLE, message),
+            ApiError::BadGateway(message) => (StatusCode::BAD_GATEWAY, message),
             ApiError::Internal(message) => (StatusCode::INTERNAL_SERVER_ERROR, message),
         }
     }

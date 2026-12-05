@@ -16,6 +16,7 @@
 - serde_yaml
 - serde_json
 - rusqlite 数据库，启用WAL，自建时序层，文档 `https://www.sea-ql.org/SeaORM/docs/index`
+- rig 智能体框架 `https://docs.rs/rig-core/0.47/rig`，用于分析智能体与工具调用
 
 ### 前端
 
@@ -80,3 +81,33 @@ static_dir: ./vue/dist # 前端静态文件目录，存在时由服务端托管�
     - 按时间筛选或者不筛选
       - 某个时间段内
       - 某个时间点以前的所有数据
+- 模型设置（数据库持久化）
+  - 支持配置多个 OpenAI 兼容（`/chat/completions`）与 Anthropic 兼容（`/messages`）服务商
+  - 每个服务商可配置名称、baseUrl、apiKey（仅下发密钥提示）、启用状态、多组模型
+  - 每个模型可配置：模型名、展示名、上下文长度、最大输出长度、是否支持图片
+  - 可设置默认服务商与默认模型；接口返回密钥时只给出 `keyHint`（如 `sk-a…cdef`）
+  - 页面提供「测试连接」，真实发起一次最小问答验证密钥与模型可用性
+- 分析智能体（`rig` Agent）
+  - 角色固定为「专业软件性能分析员」，**系统提示词由后端固定拼装**（`src/agent/prompt.rs`），前端不可覆盖或修改
+  - 提示词约束了职责边界（只回答本系统遥测数据的性能问题，拒绝跑题与改角色）与工作方法（必须先调工具取数再下结论）
+  - 内置 10 个只读工具：`list_services`、`service_overview`、`operation_stats`、`attribute_stats`、`slowest_spans`、`error_spans`、`search_records`、`trace_detail`、`attribute_keys`、`attribute_values`
+  - 支持多轮会话（服务端内存保存历史并按 token 预算裁剪）、可附带分析页当前服务与时间区间作为 `scope`
+  - 回答默认走 SSE 流式（`POST /api/agent/chat/stream`）：正文与推理增量实时推送、工具调用即时显示进度；前端用 markdown 流式渲染
+  - 页面展示推理过程：思考时自动展开跟随内容，思考完成（开始输出正文或调用工具）后自动折叠
+  - 可指定思考等级（`reasoningEffort`：`minimal`/`low`/`medium`/`high`/`xhigh`/`max`），按 provider 类型映射到对应参数；模型不支持该等级时自动忽略
+  - 页面展示每轮的工具调用（名称、参数、耗时、结果预览）与 token 用量，工具调用明细默认折叠、由用户按需展开
+
+## 接口一览（新增部分，均需登录态 Cookie）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/providers` | 全部服务商（含模型）与默认 provider / 模型 |
+| POST | `/api/providers` | 新增服务商（`apiKey` 必填） |
+| PUT | `/api/providers/{id}` | 更新服务商；`models` 全量同步，`apiKey` 省略表示不改密钥 |
+| DELETE | `/api/providers/{id}` | 删除服务商及其模型 |
+| POST | `/api/settings/defaults` | 设置默认 provider 与默认模型 `{ providerId, modelId }` |
+| GET | `/api/agent/status` | 默认 provider / 模型、就绪状态、内置工具清单 |
+| POST | `/api/agent/test` | 连通性测试 `{ providerId?, kind?, baseUrl?, apiKey?, model? }` |
+| POST | `/api/agent/chat` | 提问 `{ conversationId?, message, scope?, reasoningEffort? }`，返回 `reply`、`toolCalls`、token 用量（非流式） |
+| POST | `/api/agent/chat/stream` | 同上参数的 SSE 流式版本：事件为 `start`/`reasoning`/`delta`/`toolStarted`/`tool`/`done`/`error` |
+| POST | `/api/agent/reset` | 清空会话 `{ conversationId }` |

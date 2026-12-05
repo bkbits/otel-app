@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use opentelemetry_proto::tonic::collector::trace::v1::trace_service_server::TraceServiceServer;
 use sa_token_plugin_axum::*;
 use tower_http::services::{ServeDir, ServeFile};
@@ -12,12 +12,15 @@ use crate::config::AppConfig;
 use crate::otlp::grpc::OtlpTraceService;
 use crate::state::AppState;
 
+mod agent;
 mod api;
 mod config;
 mod db;
 mod model;
 mod otlp;
+mod settings;
 mod state;
+mod stats;
 
 /// 请求体上限（OTLP 建议 64 MiB）。
 const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
@@ -82,6 +85,22 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/suggest", get(api::records::suggest))
         .route("/api/delete", post(api::delete::delete_data))
         .route("/api/ws", get(api::ws::ws_handler))
+        // 模型服务商与模型配置
+        .route(
+            "/api/providers",
+            get(api::providers::list).post(api::providers::create),
+        )
+        .route(
+            "/api/providers/{id}",
+            put(api::providers::update).delete(api::providers::remove),
+        )
+        .route("/api/settings/defaults", post(api::providers::set_defaults))
+        // 分析智能体
+        .route("/api/agent/status", get(api::agent::status))
+        .route("/api/agent/chat", post(api::agent::chat))
+        .route("/api/agent/chat/stream", post(api::agent::chat_stream))
+        .route("/api/agent/reset", post(api::agent::reset))
+        .route("/api/agent/test", post(api::agent::test))
         .layer(SaTokenLayer::with_path_auth(
             state.sa_token.clone(),
             PathAuthConfig::new().include(vec!["/**".into()]),
