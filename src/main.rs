@@ -32,7 +32,7 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "otel_app=info,tower_http=warn".into()),
+                .unwrap_or_else(|_| "oltp_app=info,tower_http=warn".into()),
         )
         .init();
 

@@ -57,7 +57,7 @@ pub struct DatabaseConfig {
 impl Default for DatabaseConfig {
     fn default() -> Self {
         Self {
-            path: "./data/otel.db".to_string(),
+            path: "./data/oltp.db".to_string(),
         }
     }
 }
@@ -74,7 +74,7 @@ pub struct AppConfig {
 }
 
 impl AppConfig {
-    /// 按 CLI 参数加载配置：`otel-app [config_path]`。
+    /// 按 CLI 参数加载配置：`oltp-app [config_path]`。
     ///
     /// 未指定路径时依次尝试 `config.yml`、`config.yaml`；均不存在则使用默认配置。
     pub fn load(cli_path: Option<&str>) -> anyhow::Result<(Self, Option<PathBuf>)> {

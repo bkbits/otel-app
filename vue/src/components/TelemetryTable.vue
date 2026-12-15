@@ -46,7 +46,7 @@ const ROW_HEIGHT = 38;
 /** 可视区上下额外渲染的行数 */
 const OVERSCAN = 6;
 
-const STORAGE_KEY = "otel.telemetry-table.columns.v1";
+const STORAGE_KEY = "oltp.telemetry-table.columns.v1";
 /** 树形展开列：基础左内边距、每层缩进、箭头尺寸、右侧留白 */
 const TREE_BASE_PADDING = 14;
 const TREE_INDENT = 12;

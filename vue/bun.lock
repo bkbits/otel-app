@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "otel-server-ui",
+      "name": "oltp-server-ui",
       "dependencies": {
         "@juggle/resize-observer": "^3.4.0",
         "@lucide/vue": "^1.87.0",

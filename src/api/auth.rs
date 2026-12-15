@@ -9,7 +9,7 @@ use super::{ApiError, read_cookie};
 use crate::state::AppState;
 
 /// 前端会话 cookie 名（与 sa-token 的 token_name 一致）。
-pub const COOKIE_NAME: &str = "otel_token";
+pub const COOKIE_NAME: &str = "oltp_token";
 const COOKIE_MAX_AGE: i64 = 86_400;
 
 #[derive(Deserialize)]

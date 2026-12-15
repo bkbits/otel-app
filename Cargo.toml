@@ -1,5 +1,5 @@
 [package]
-name = "otel-app"
+name = "oltp-app"
 version = "0.1.0"
 edition = "2024"
 

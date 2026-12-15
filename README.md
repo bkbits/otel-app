@@ -1,4 +1,4 @@
-# otel-server OpenTelemetry统计服务
+# oltp-server OpenTelemetry统计服务
 
 兼容 rust tracing 核心的 OpenTelemetry http以及grpc协议的服务端
 
@@ -53,10 +53,10 @@ server:
 user:
   username: admin # 用户名，默认 admin
   password: admin@123 # 密码, 默认 admin@123
-  appkey: FZHrX67Q7TWRwOCIHbrtYHYt # otel 对接密钥，默认 FZHrX67Q7TWRwOCIHbrtYHYt
+  appkey: FZHrX67Q7TWRwOCIHbrtYHYt # oltp 对接密钥，默认 FZHrX67Q7TWRwOCIHbrtYHYt
 
 database:
-  path: ./data/otel.db # SQLite 数据库文件（WAL 模式），默认 ./data/otel.db
+  path: ./data/oltp.db # SQLite 数据库文件（WAL 模式），默认 ./data/oltp.db
 
 static_dir: ./vue/dist # 前端静态文件目录，存在时由服务端托管，默认 ./vue/dist
 ```

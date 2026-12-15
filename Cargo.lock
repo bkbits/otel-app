@@ -4767,6 +4767,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "oltp-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "axum-server",
+ "flate2",
+ "futures-util",
+ "opentelemetry-proto",
+ "prost",
+ "r2d2",
+ "r2d2_sqlite",
+ "rig",
+ "rusqlite",
+ "rustls",
+ "sa-token-plugin-axum",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror",
+ "tokio",
+ "tonic",
+ "tonic-prost",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4878,37 +4909,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c41d7757331aef2d04b9cb09b45583a59217628beaf91895b7e76187b6e8c088"
 dependencies = [
  "pkg-config",
-]
-
-[[package]]
-name = "otel-app"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "axum-server",
- "flate2",
- "futures-util",
- "opentelemetry-proto",
- "prost",
- "r2d2",
- "r2d2_sqlite",
- "rig",
- "rusqlite",
- "rustls",
- "sa-token-plugin-axum",
- "serde",
- "serde_json",
- "serde_yaml",
- "thiserror",
- "tokio",
- "tonic",
- "tonic-prost",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
- "url",
 ]
 
 [[package]]
