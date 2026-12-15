@@ -45,7 +45,7 @@ export const TIME_PRESETS: readonly TimePreset[] = [
   { key: "1mo", label: "过去一月", ms: 30 * 24 * 60 * 60_000 },
 ];
 
-function presetDuration(key: string): number | undefined {
+export function presetDuration(key: string): number | undefined {
   return TIME_PRESETS.find((item) => item.key === key)?.ms;
 }
 

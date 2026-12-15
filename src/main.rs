@@ -3,13 +3,14 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post, put};
+use opentelemetry_proto::tonic::collector::logs::v1::logs_service_server::LogsServiceServer;
 use opentelemetry_proto::tonic::collector::trace::v1::trace_service_server::TraceServiceServer;
 use sa_token_plugin_axum::*;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::api::auth::COOKIE_NAME;
 use crate::config::AppConfig;
-use crate::otlp::grpc::OtlpTraceService;
+use crate::otlp::grpc::{OtlpLogsService, OtlpTraceService};
 use crate::state::AppState;
 
 mod agent;
@@ -83,6 +84,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/attribute-keys", get(api::records::attribute_keys))
         .route("/api/attribute-values", get(api::records::attribute_values))
         .route("/api/suggest", get(api::records::suggest))
+        .route("/api/logs", get(api::logs::logs))
+        .route("/api/log-services", get(api::logs::services))
         .route("/api/delete", post(api::delete::delete_data))
         .route("/api/ws", get(api::ws::ws_handler))
         // 模型服务商与模型配置
@@ -107,11 +110,20 @@ async fn main() -> anyhow::Result<()> {
         ));
 
     // OTLP/HTTP 接收
-    let otlp_http = Router::new().route("/v1/traces", post(otlp::http::traces));
+    let otlp_http = Router::new()
+        .route("/v1/traces", post(otlp::http::traces))
+        .route("/v1/logs", post(otlp::http::logs));
 
     // OTLP/gRPC 接收（与 HTTP 共用端口）
     let grpc = tonic::service::Routes::new(
         TraceServiceServer::new(OtlpTraceService {
+            state: state.clone(),
+        })
+        .max_decoding_message_size(MAX_GRPC_MESSAGE_BYTES)
+        .max_encoding_message_size(MAX_GRPC_MESSAGE_BYTES),
+    )
+    .add_service(
+        LogsServiceServer::new(OtlpLogsService {
             state: state.clone(),
         })
         .max_decoding_message_size(MAX_GRPC_MESSAGE_BYTES)

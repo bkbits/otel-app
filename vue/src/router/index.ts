@@ -5,6 +5,7 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     { path: "/", name: "analysis", component: () => import("@/views/AnalysisView.vue") },
+    { path: "/logs", name: "logs", component: () => import("@/views/LogsView.vue") },
     { path: "/agent", name: "agent", component: () => import("@/views/AgentView.vue") },
     { path: "/settings", name: "settings", component: () => import("@/views/SettingsView.vue") },
     { path: "/login", name: "login", component: () => import("@/views/LoginView.vue") },

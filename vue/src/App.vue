@@ -48,6 +48,7 @@ async function logout() {
         </RouterLink>
         <nav aria-label="主导航" class="navigation">
           <RouterLink to="/">追踪分析</RouterLink>
+          <RouterLink to="/logs">日志查看</RouterLink>
           <RouterLink to="/agent">分析智能体</RouterLink>
           <RouterLink to="/settings">模型设置</RouterLink>
         </nav>

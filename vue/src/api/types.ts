@@ -266,6 +266,54 @@ export interface AgentChatPayload {
   reasoningEffort?: ReasoningEffort;
 }
 
+// ===== 日志 =====
+
+/** GET /api/logs 返回的单条日志 */
+export interface LogDto {
+  id: number;
+  service: string;
+  /** 毫秒时间戳 */
+  timestamp: number;
+  /** 毫秒时间戳（采集观测时间） */
+  observedTimestamp: number;
+  /** 归一化级别：TRACE / DEBUG / INFO / WARN / ERROR / FATAL / UNSPECIFIED */
+  severity: string;
+  severityNumber: number;
+  /** 源头原始级别文本 */
+  severityText: string;
+  body: string;
+  traceId: string;
+  spanId: string;
+  scope: string;
+  attributes: Record<string, string>;
+}
+
+/** GET /api/logs 查询参数 */
+export interface LogQuery {
+  service: string;
+  start?: number;
+  end?: number;
+  /** 归一化级别（多值 OR） */
+  severity?: string[];
+  /** 正文模糊匹配 */
+  q?: string;
+  /** Trace ID（精确） */
+  traceId?: string;
+  /** `key:value`，可重复：同 key 多值 OR，不同 key AND */
+  attr?: string[];
+  order?: "asc" | "desc";
+  limit?: number;
+}
+
+export interface LogsResponse {
+  logs: LogDto[];
+  truncated: boolean;
+}
+
+export interface LogServicesResponse {
+  services: string[];
+}
+
 /** 流式问答事件（与后端 `AgentStreamEvent` 一一对应） */
 export type AgentStreamEvent =
   | { type: "start"; conversationId: string; provider: string; model: string }

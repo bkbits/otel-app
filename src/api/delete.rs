@@ -54,7 +54,12 @@ pub async fn delete_data(
         mode,
     };
     let pool = state.pool.clone();
-    let deleted = blocking(move || db::delete_records(&pool, &params)).await?;
+    let deleted = blocking(move || {
+        let records = db::delete_records(&pool, &params)?;
+        let logs = db::delete_logs(&pool, &params)?;
+        Ok(records + logs)
+    })
+    .await?;
     tracing::info!(deleted, "删除遥测数据");
 
     Ok(Json(serde_json::json!({ "deleted": deleted })))

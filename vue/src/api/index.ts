@@ -13,6 +13,9 @@ import type {
   DeletePayload,
   DeleteResponse,
   LoginResponse,
+  LogQuery,
+  LogServicesResponse,
+  LogsResponse,
   ProviderInput,
   ProviderTestPayload,
   ProviderTestResponse,
@@ -101,6 +104,20 @@ export async function suggest(
 export async function deleteData(payload: DeletePayload): Promise<number> {
   const { data } = await http.post<DeleteResponse>("/delete", payload);
   return data.deleted;
+}
+
+// ===== 日志 =====
+
+/** 日志中出现过的全部服务名 */
+export async function fetchLogServices(): Promise<string[]> {
+  const { data } = await http.get<LogServicesResponse>("/log-services");
+  return data.services;
+}
+
+/** 按服务、时间、级别、关键词、Trace ID 查询日志 */
+export async function fetchLogs(params: LogQuery): Promise<LogsResponse> {
+  const { data } = await http.get<LogsResponse>("/logs", { params, ...paramsSerializer });
+  return data;
 }
 
 // ===== 模型服务商与模型配置 =====

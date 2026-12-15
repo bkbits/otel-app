@@ -24,3 +24,12 @@ export function formatTime(
 export function flattenRecords(roots: readonly TelemetryRecord[]): TelemetryRecord[] {
   return roots.flatMap((record) => [record, ...flattenRecords(record.children ?? [])]);
 }
+
+/** 完整时间格式化：YYYY-MM-DD HH:mm:ss.SSS */
+export function formatDateTime(timestamp: number) {
+  const date = new Date(timestamp);
+  const pad = (value: number, length = 2) => String(value).padStart(length, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+}

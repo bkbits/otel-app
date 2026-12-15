@@ -35,8 +35,8 @@
 - 前端授权
   `http` 使用 sa-token-rust 的 cookie 授权方式
 - 对接授权
-  http `/v1/traces`(目前唯一支持的http对接) 通过 `Authorication: Bearer [appkey]` 授权验证
-  grpc 通过 `metadata` 的 `Authorication`的 `[appkey]` 授权验证
+  http `/v1/traces`、`/v1/logs` 通过 `Authorication: Bearer [appkey]` 授权验证
+  grpc `TraceService`、`LogsService` 通过 `metadata` 的 `Authorication`的 `[appkey]` 授权验证
 - 对接信息
   http 可以再headers 中附加，grpc 可以再metadata中附加以下数据
   - service_name 服务名称，用于分类
@@ -81,6 +81,13 @@ static_dir: ./vue/dist # 前端静态文件目录，存在时由服务端托管�
     - 按时间筛选或者不筛选
       - 某个时间段内
       - 某个时间点以前的所有数据
+- 日志查看
+- OTLP 日志对接（HTTP `/v1/logs`、gRPC `LogsService`），支持 protobuf / JSON 编码与 gzip 压缩
+- 按 service_name 分类展示（必选选一个），支持固定时间预设（默认过去 15 分钟）与自定义时间区间
+- 支持按归一化级别（TRACE / DEBUG / INFO / WARN / ERROR / FATAL，多选）、日志内容关键词模糊匹配、Trace ID 精确匹配筛选
+- 虚拟滚动表格展示时间、级别、日志内容、Trace ID、Span ID；点击行打开日志详情（完整内容、级别文本与数值、观测时间、Scope、全部属性）
+- 可选自动刷新（WebSocket 实时推送新增日志）
+- 删除数据同时删除匹配的追踪与日志
 - 模型设置（数据库持久化）
   - 支持配置多个 OpenAI 兼容（`/chat/completions`）与 Anthropic 兼容（`/messages`）服务商
   - 每个服务商可配置名称、baseUrl、apiKey（仅下发密钥提示）、启用状态、多组模型
@@ -101,6 +108,9 @@ static_dir: ./vue/dist # 前端静态文件目录，存在时由服务端托管�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
+| GET | `/api/services` | 追踪记录中出现过的服务名 |
+| GET | `/api/log-services` | 日志中出现过的全部服务名 |
+| GET | `/api/logs` | 日志查询：`service`（必填）、`start`/`end`、`severity`（可重复，归一化级别）、`q`（正文模糊）、`traceId`（精确）、`attr`（`key:value` 可重复）、`order`、`limit` |
 | GET | `/api/providers` | 全部服务商（含模型）与默认 provider / 模型 |
 | POST | `/api/providers` | 新增服务商（`apiKey` 必填） |
 | PUT | `/api/providers/{id}` | 更新服务商；`models` 全量同步，`apiKey` 省略表示不改密钥 |

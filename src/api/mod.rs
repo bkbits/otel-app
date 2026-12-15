@@ -6,6 +6,7 @@ use sa_token_plugin_axum::SaTokenError;
 pub mod agent;
 pub mod auth;
 pub mod delete;
+pub mod logs;
 pub mod providers;
 pub mod records;
 pub mod ws;

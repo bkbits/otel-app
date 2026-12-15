@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::common::v1::{AnyValue, KeyValue, any_value::Value};
+use opentelemetry_proto::tonic::logs::v1::LogRecord as OtlpLogRecord;
 use opentelemetry_proto::tonic::trace::v1::Span;
 
 /// 归一化后的遥测记录（span 或 event）。
@@ -26,6 +28,45 @@ pub struct Record {
     pub attributes: HashMap<String, String>,
     pub scope: String,
     pub received_ns: u64,
+}
+
+/// 归一化后的日志记录。
+#[derive(Debug, Clone)]
+pub struct LogRecord {
+    pub service: String,
+    /// 日志发生时间（unix 纳秒），缺失 time 时回退 observed / received
+    pub timestamp_ns: u64,
+    pub observed_ns: u64,
+    /// 归一化级别：TRACE / DEBUG / INFO / WARN / ERROR / FATAL / UNSPECIFIED
+    pub severity: String,
+    pub severity_number: i32,
+    pub severity_text: String,
+    pub body: String,
+    pub trace_id: String,
+    pub span_id: String,
+    pub scope: String,
+    pub attributes: HashMap<String, String>,
+    pub received_ns: u64,
+}
+
+/// 返回给前端的日志。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogDto {
+    pub id: i64,
+    pub service: String,
+    /// 毫秒
+    pub timestamp: i64,
+    /// 毫秒
+    pub observed_timestamp: i64,
+    pub severity: String,
+    pub severity_number: i32,
+    pub severity_text: String,
+    pub body: String,
+    pub trace_id: String,
+    pub span_id: String,
+    pub scope: String,
+    pub attributes: HashMap<String, String>,
 }
 
 /// 返回给前端的记录。
@@ -59,6 +100,127 @@ impl RecordDto {
             None
         }
     }
+}
+
+/// 将 OTLP 日志请求转换为内部日志列表。
+///
+/// `header_service` 优先级与追踪一致：header/metadata 的 `service_name`
+/// 优先，其次 resource 的 `service.name`。
+pub fn convert_logs_request(
+    request: &ExportLogsServiceRequest,
+    header_service: Option<&str>,
+    received_ns: u64,
+) -> Vec<LogRecord> {
+    let mut records = Vec::new();
+
+    for resource_logs in &request.resource_logs {
+        let resource_attributes = resource_logs
+            .resource
+            .as_ref()
+            .map(|resource| key_values_to_map(&resource.attributes))
+            .unwrap_or_default();
+
+        let service = header_service
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                resource_attributes
+                    .get("service.name")
+                    .filter(|s| !s.is_empty())
+                    .cloned()
+            })
+            .unwrap_or_else(|| "unknown_service".to_string());
+
+        for scope_logs in &resource_logs.scope_logs {
+            let scope = scope_logs
+                .scope
+                .as_ref()
+                .map(|scope| scope.name.clone())
+                .unwrap_or_default();
+
+            for record in &scope_logs.log_records {
+                records.push(convert_log_record(
+                    record,
+                    &service,
+                    &scope,
+                    &resource_attributes,
+                    received_ns,
+                ));
+            }
+        }
+    }
+
+    records
+}
+
+fn convert_log_record(
+    record: &OtlpLogRecord,
+    service: &str,
+    scope: &str,
+    resource_attributes: &HashMap<String, String>,
+    received_ns: u64,
+) -> LogRecord {
+    let mut attributes = resource_attributes.clone();
+    attributes.remove("service.name");
+    attributes.extend(key_values_to_map(&record.attributes));
+
+    let timestamp_ns = if record.time_unix_nano != 0 {
+        record.time_unix_nano
+    } else if record.observed_time_unix_nano != 0 {
+        record.observed_time_unix_nano
+    } else {
+        received_ns
+    };
+    let observed_ns = if record.observed_time_unix_nano != 0 {
+        record.observed_time_unix_nano
+    } else {
+        timestamp_ns
+    };
+    let severity_text = record.severity_text.trim().to_string();
+    let severity = normalize_severity(&severity_text, record.severity_number);
+
+    LogRecord {
+        service: service.to_string(),
+        timestamp_ns,
+        observed_ns,
+        severity,
+        severity_number: record.severity_number,
+        severity_text,
+        body: any_value_to_string(record.body.as_ref()),
+        trace_id: to_hex(&record.trace_id),
+        span_id: to_hex(&record.span_id),
+        scope: scope.to_string(),
+        attributes,
+        received_ns,
+    }
+}
+
+/// 归一化日志级别：优先映射 severityText，否则按 severityNumber 区间归类。
+fn normalize_severity(text: &str, number: i32) -> String {
+    let upper = text.trim().to_ascii_uppercase();
+    let base = upper.trim_end_matches(|c: char| c.is_ascii_digit());
+    let mapped = match base {
+        "TRACE" | "TRC" | "FINEST" | "FINER" | "VERBOSE" => "TRACE",
+        "DEBUG" | "DBG" | "FINE" => "DEBUG",
+        "INFO" | "INFORMATION" | "INFORMATIONAL" | "NOTICE" => "INFO",
+        "WARN" | "WARNING" => "WARN",
+        "ERROR" | "ERR" | "SEVERE" => "ERROR",
+        "FATAL" | "CRITICAL" | "CRIT" | "EMERG" | "EMERGENCY" | "ALERT" => "FATAL",
+        _ => "",
+    };
+    if !mapped.is_empty() {
+        return mapped.to_string();
+    }
+    match number {
+        1..=4 => "TRACE",
+        5..=8 => "DEBUG",
+        9..=12 => "INFO",
+        13..=16 => "WARN",
+        17..=20 => "ERROR",
+        21..=24 => "FATAL",
+        _ => "UNSPECIFIED",
+    }
+    .to_string()
 }
 
 /// 将 OTLP 请求转换为内部记录列表。
