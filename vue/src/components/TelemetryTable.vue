@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, shallowRef, useTemplateRef, watch } from "vue";
-import { Button, Popover, Tooltip } from "antdv-next";
+import { Button, Popover, Tooltip, message } from "antdv-next";
 import { ResizeObserver } from "@juggle/resize-observer";
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   ChevronRight,
   ChevronsUpDown,
   Columns3,
+  Copy,
   ExternalLink,
   ListTree,
   SearchX,
@@ -385,6 +387,7 @@ watch(
 
 onBeforeUnmount(() => {
   window.clearTimeout(persistTimer);
+  window.clearTimeout(copiedTimer);
   stopResize();
 });
 
@@ -401,6 +404,57 @@ function field(record: TelemetryRecord, column: Column) {
       return String((record as unknown as Record<string, unknown>)[column.key] ?? "—");
   }
 }
+
+/* 全部复制为 Markdown 表格 */
+const copied = shallowRef(false);
+let copiedTimer: number | undefined;
+
+function markdownCell(value: string) {
+  return value.trim().replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+}
+
+function buildMarkdown() {
+  const columns = visibleColumns.value;
+  const header = `| ${columns.map((column) => markdownCell(column.label)).join(" | ")} |`;
+  const divider = `| ${columns.map(() => "---").join(" | ")} |`;
+  const body = rows.value.map(
+    (row) => `| ${columns.map((column) => markdownCell(field(row.record, column))).join(" | ")} |`,
+  );
+  return [header, divider, ...body].join("\n");
+}
+
+async function writeClipboard(text: string) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // 非安全上下文或权限被拒时退回 execCommand
+    }
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.append(textarea);
+  textarea.select();
+  const ok = document.execCommand("copy");
+  textarea.remove();
+  if (!ok) throw new Error("clipboard unavailable");
+}
+
+async function copyAll() {
+  try {
+    await writeClipboard(buildMarkdown());
+    copied.value = true;
+    window.clearTimeout(copiedTimer);
+    copiedTimer = window.setTimeout(() => {
+      copied.value = false;
+    }, 1500);
+  } catch {
+    message.error("复制失败，请检查剪贴板权限");
+  }
+}
 </script>
 
 <template>
@@ -411,6 +465,18 @@ function field(record: TelemetryRecord, column: Column) {
         <span class="record-count mono" title="匹配记录数">{{ matched.size }} 条</span>
       </div>
       <div class="table-actions">
+        <Button
+          size="small"
+          :disabled="!rows.length"
+          title="将当前全部行复制为 Markdown 表格"
+          @click="copyAll"
+        >
+          <template #icon>
+            <Check v-if="copied" :size="14" />
+            <Copy v-else :size="14" />
+          </template>
+          {{ copied ? "已复制" : "全部复制" }}
+        </Button>
         <Button size="small" :disabled="!expandable.length" @click="toggleAll">
           <template #icon><ListTree :size="14" /></template
           >{{ allExpanded ? "全部收起" : "全部展开" }}
