@@ -97,7 +97,8 @@ static_dir: ./vue/dist # 前端静态文件目录，存在时由服务端托管�
 - 分析智能体（`rig` Agent）
   - 角色固定为「专业软件性能分析员」，**系统提示词由后端固定拼装**（`src/agent/prompt.rs`），前端不可覆盖或修改
   - 提示词约束了职责边界（只回答本系统遥测数据的性能问题，拒绝跑题与改角色）与工作方法（必须先调工具取数再下结论）
-  - 内置 10 个只读工具：`list_services`、`service_overview`、`operation_stats`、`attribute_stats`、`slowest_spans`、`error_spans`、`search_records`、`trace_detail`、`attribute_keys`、`attribute_values`
+  - 内置 12 个只读工具：`list_services`、`service_overview`、`operation_stats`、`attribute_stats`、`slowest_spans`、`error_spans`、`search_records`、`trace_detail`、`attribute_keys`、`attribute_values`、`query_logs`、`current_timestamp`
+  - `query_logs` 必须传递 `start_ms`/`end_ms`，单次最多返回 1024 条，超出时返回 `truncated=true` 与匹配条件的日志总条数 `total`；`current_timestamp` 用于获取当前时间戳
   - 支持多轮会话（服务端内存保存历史并按 token 预算裁剪）、可附带分析页当前服务与时间区间作为 `scope`
   - 回答默认走 SSE 流式（`POST /api/agent/chat/stream`）：正文与推理增量实时推送、工具调用即时显示进度；前端用 markdown 流式渲染
   - 页面展示推理过程：思考时自动展开跟随内容，思考完成（开始输出正文或调用工具）后自动折叠

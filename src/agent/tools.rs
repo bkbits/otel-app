@@ -11,7 +11,7 @@ use rig::tool::{Tool, ToolContext};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::db::Pool;
+use crate::db::{self, Pool};
 use crate::stats::{self, Filter, OrderBy};
 
 /// 单次工具调用记录。
@@ -48,6 +48,9 @@ const DESC_TRACE_DETAIL: &str = "按 traceId 取出整条链路的全部 span/ev
 const DESC_ATTRIBUTE_KEYS: &str =
     "列出某个服务在时间范围内出现过的属性名（按出现次数降序）。用于了解有哪些可分析的维度。";
 const DESC_ATTRIBUTE_VALUES: &str = "列出某个属性在时间范围内的取值及其出现次数（按次数降序）。用于确认属性取值分布，再决定用哪个取值做性能归因。";
+const DESC_QUERY_LOGS: &str = "按起止时间查询日志（必须同时提供 start_ms 与 end_ms，Unix 毫秒）。可按服务（缺省表示所有服务）、级别、正文关键词、traceId、属性精确值筛选；单次最多返回 1024 条，超出时 truncated=true，并返回匹配条件下的日志总条数 total。用于排查错误日志、定位异常与关联 trace。";
+const DESC_CURRENT_TIMESTAMP: &str =
+    "获取当前时间戳（Unix 毫秒与秒）。用于计算 query_logs 等工具所需的 start_ms/end_ms。";
 
 impl ToolError {
     pub fn new(message: impl Into<String>) -> Self {
@@ -933,6 +936,158 @@ impl Tool for AttributeValuesTool {
     }
 }
 
+// ==================== 11. query_logs ====================
+
+const MAX_QUERY_LOGS_LIMIT: i64 = 1024;
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+pub struct QueryLogsArgs {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    #[serde(default)]
+    pub service: Option<String>,
+    #[serde(default)]
+    pub severity: Option<StringOrVec>,
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub trace_id: Option<String>,
+    #[serde(default)]
+    pub attributes: Option<std::collections::HashMap<String, StringOrVec>>,
+    #[serde(default)]
+    pub ascending: Option<bool>,
+    #[serde(default)]
+    pub limit: Option<i64>,
+}
+
+/// 日志查询。
+pub struct QueryLogsTool {
+    pool: Pool,
+}
+
+impl QueryLogsTool {
+    pub fn new(pool: &Pool) -> Self {
+        Self { pool: pool.clone() }
+    }
+}
+
+impl Tool for QueryLogsTool {
+    const NAME: &'static str = "query_logs";
+    type Args = QueryLogsArgs;
+    type Output = Value;
+    type Error = ToolError;
+
+    fn description(&self) -> String {
+        DESC_QUERY_LOGS.to_string()
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "start_ms": { "type": "integer", "description": "起始时间，Unix 毫秒（含，必填）" },
+                "end_ms": { "type": "integer", "description": "结束时间，Unix 毫秒（含，必填）" },
+                "service": { "type": "string", "description": "服务名（缺省表示所有服务）" },
+                "severity": {
+                    "type": ["string", "array"],
+                    "items": { "type": "string" },
+                    "description": "日志级别筛选（TRACE/DEBUG/INFO/WARN/ERROR/FATAL），可传字符串或数组（同级别多值为 OR）",
+                },
+                "query": { "type": "string", "description": "日志正文关键词模糊匹配" },
+                "trace_id": { "type": "string", "description": "精确匹配的 traceId" },
+                "attributes": {
+                    "type": "object",
+                    "description": "属性精确筛选：键 → 取值（字符串，或字符串数组表示同键 OR）",
+                    "additionalProperties": { "type": ["string", "array"], "items": { "type": "string" } },
+                },
+                "ascending": { "type": "boolean", "description": "是否按时间升序，默认 false（最新在前）" },
+                "limit": { "type": "integer", "description": "返回条数，默认 200，最大 1024（超出按 1024 截断）" },
+            },
+            "required": ["start_ms", "end_ms"],
+        })
+    }
+
+    async fn call(&self, _context: &mut ToolContext, args: Self::Args) -> Result<Value, ToolError> {
+        if args.end_ms < args.start_ms {
+            return Err(ToolError::new("end_ms 必须大于或等于 start_ms"));
+        }
+        let severity = args
+            .severity
+            .map(StringOrVec::into_values)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|value| value.trim().to_ascii_uppercase())
+            .filter(|value| !value.is_empty())
+            .collect();
+        let attributes = args
+            .attributes
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(key, value)| (key, value.into_values()))
+            .collect();
+        let limit = args.limit.unwrap_or(200).clamp(1, MAX_QUERY_LOGS_LIMIT);
+        let params = db::LogQueryParams {
+            service: args.service.filter(|service| !service.is_empty()),
+            start_ms: Some(args.start_ms),
+            end_ms: Some(args.end_ms),
+            severity,
+            query: args.query,
+            trace_id: args.trace_id.filter(|trace_id| !trace_id.is_empty()),
+            attributes,
+            ascending: args.ascending.unwrap_or(false),
+            limit,
+        };
+        let total = db::count_logs(&self.pool, &params).map_err(err)?;
+        let (logs, truncated) = db::query_logs(&self.pool, &params).map_err(err)?;
+        Ok(json!({
+            "rangeMs": { "start": args.start_ms, "end": args.end_ms },
+            "returned": logs.len(),
+            "total": total,
+            "truncated": truncated,
+            "logs": logs,
+        }))
+    }
+}
+
+// ==================== 12. current_timestamp ====================
+
+#[derive(Debug, Default, Deserialize, serde::Serialize)]
+pub struct CurrentTimestampArgs {}
+
+/// 获取当前时间戳。
+pub struct CurrentTimestampTool;
+
+impl Tool for CurrentTimestampTool {
+    const NAME: &'static str = "current_timestamp";
+    type Args = CurrentTimestampArgs;
+    type Output = Value;
+    type Error = ToolError;
+
+    fn description(&self) -> String {
+        DESC_CURRENT_TIMESTAMP.to_string()
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {},
+            "required": [],
+        })
+    }
+
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        _args: Self::Args,
+    ) -> Result<Value, ToolError> {
+        let now_ns = crate::model::now_ns();
+        Ok(json!({
+            "nowMs": (now_ns / 1_000_000) as i64,
+            "nowSec": (now_ns / 1_000_000_000) as i64,
+        }))
+    }
+}
+
 /// 工具清单（名称 + 描述），用于前端展示与状态接口。
 pub fn catalog() -> Vec<Value> {
     vec![
@@ -946,6 +1101,8 @@ pub fn catalog() -> Vec<Value> {
         json!({ "name": TraceDetailTool::NAME, "description": DESC_TRACE_DETAIL }),
         json!({ "name": AttributeKeysTool::NAME, "description": DESC_ATTRIBUTE_KEYS }),
         json!({ "name": AttributeValuesTool::NAME, "description": DESC_ATTRIBUTE_VALUES }),
+        json!({ "name": QueryLogsTool::NAME, "description": DESC_QUERY_LOGS }),
+        json!({ "name": CurrentTimestampTool::NAME, "description": DESC_CURRENT_TIMESTAMP }),
     ]
 }
 
@@ -961,7 +1118,9 @@ pub fn register(builder: rig::AgentBuilder, pool: &Pool, log: ToolLog) -> rig::A
         .tool(Traced::new(SearchRecordsTool::new(pool), log.clone()))
         .tool(Traced::new(TraceDetailTool::new(pool), log.clone()))
         .tool(Traced::new(AttributeKeysTool::new(pool), log.clone()))
-        .tool(Traced::new(AttributeValuesTool::new(pool), log))
+        .tool(Traced::new(AttributeValuesTool::new(pool), log.clone()))
+        .tool(Traced::new(QueryLogsTool::new(pool), log.clone()))
+        .tool(Traced::new(CurrentTimestampTool, log))
 }
 
 fn err(error: anyhow::Error) -> ToolError {
